@@ -1,470 +1,164 @@
--- KIMS DATA ENGINE V6.0 | read-only diagnostic, authorized client data only.
--- No network or remote calls. Optional exact-root catalog require may run module initialization.
--- Run after the account data is loaded. Separate from KIMS LIVE TEST V1.1.0.
-local Players = game:GetService("Players")
-local RS = game:GetService("ReplicatedStorage")
-local player = Players.LocalPlayer
-if not player then error("KIMS: client LocalPlayer unavailable") end
-local parent = player:WaitForChild("PlayerGui", 10)
-if not parent then error("KIMS: PlayerGui unavailable") end
-for _,name in ipairs({"KIMS_DATA_SCANNER_V2","KIMS_INVENTORY_VISUAL_V5","KIMS_DATA_ENGINE_V6"}) do
+-- KIMS DATA ENGINE V7.0 | focused read-only item resolver diagnostic.
+-- For an authorized client / developer test environment only.
+-- No inventory UI, remote calls, favorite changes, or network transmission.
+-- Requires only the existing Replion and ItemUtility modules; require may initialize them.
+local RS=game:GetService('ReplicatedStorage')
+local player=game:GetService('Players').LocalPlayer
+local parent=player and player:WaitForChild('PlayerGui',10)
+if not parent then error('PlayerGui unavailable') end
+for _,name in ipairs({'KIMS_DATA_ENGINE_V6','KIMS_INVENTORY_VISUAL_V5','KIMS_DATA_ENGINE_V7'}) do
     local old=parent:FindFirstChild(name); if old then old:Destroy() end
 end
-
-local PRIVATE = {token=true, password=true, cookie=true, secretkey=true, apikey=true,
-    authorization=true, credential=true, sessiontoken=true, email=true, phone=true, address=true}
-local function private(k)
-    local s = tostring(k):lower():gsub("[^%w]", "")
-    return PRIVATE[s] or s:find("password",1,true) or s:find("token",1,true)
-        or s:find("cookie",1,true) or s:find("credential",1,true)
-        or s:find("apikey",1,true) or s:find("secretkey",1,true)
+local function clean(v,n)
+    if v==nil then return '?' end
+    return tostring(v):gsub('[%c]',' '):sub(1,n or 120)
 end
-local function scalar(v)
-    local t = type(v)
-    return t == "string" or t == "number" or t == "boolean"
-end
-local function clean(v, max)
-    return tostring(v):gsub("[%c]", " "):sub(1,max or 120)
-end
-local function keys(t)
-    local r = {}
-    for k in pairs(t) do
-        if (type(k)=="string" or type(k)=="number") and not private(k) then r[#r+1]=k end
+local function val(t,ks)
+    if type(t)~='table' then return nil end
+    for _,k in ipairs(ks) do
+        local v=rawget(t,k)
+        if (type(v)=='string' and v~='') or type(v)=='number' or type(v)=='boolean' then return v end
     end
-    table.sort(r,function(a,b)
-        if type(a)==type(b) then return a<b end
-        return type(a)<type(b)
-    end)
-    return r
-end
-local function pathjoin(p,k)
-    if type(k)=="number" then return p.."["..tostring(k).."]" end
-    return p.."["..string.format("%q",k).."]"
-end
-local function source()
-    local packages = RS:FindFirstChild("Packages")
-    local module = packages and packages:FindFirstChild("Replion",true)
-    if not module or not module:IsA("ModuleScript") then module=RS:FindFirstChild("Replion") end
-    if not module or not module:IsA("ModuleScript") then return nil,"Modul Replion tidak ditemukan" end
-    local ok, api = pcall(require,module)
-    if not ok or type(api)~="table" or type(api.Client)~="table" then return nil,"Replion.Client tidak tersedia" end
-    local got, data = pcall(function() return api.Client:GetReplion("Data") end)
-    if not got or not data or data.Destroyed then return nil,"Channel Data belum tersedia; tunggu akun loading" end
-    local read, root = pcall(function() return data:Get() end)
-    if read and type(root)=="table" then return root,module:GetFullName().." / Data:Get()" end
-    local fallback, v = pcall(function() return data.Data end)
-    if fallback and type(v)=="table" then return v,module:GetFullName().." / Data.Data" end
-    return nil,"Root Data tidak terbaca"
-end
--- V6: explicit root catalog audit, no arbitrary descendant execution.
--- Name/rarity/variant remain UNKNOWN unless explicitly present in a record.
-local MAX_RECORDS, MAX_REPORT = 20000, 1100
-local function first(t, list)
-    if type(t)~="table" then return nil end
-    for _,k in ipairs(list) do local v=rawget(t,k); if scalar(v) and v~="" then return v end end
-end
-local function repr(v)
-    if scalar(v) then return clean(v,100) end
-    if type(v)~="table" then return "?" end
-    local a={}; for _,k in ipairs(keys(v)) do
-        if #a>=8 then a[#a+1]="..."; break end
-        if scalar(v[k]) then a[#a+1]=clean(k,32)..":"..clean(v[k],40)
-        elseif type(v[k])=="table" then a[#a+1]=clean(k,32)..":<table>" end
-    end
-    return "{"..table.concat(a,",").."}"
-end
-local function lookup(r,m,list)
-    local a,b=first(r,list),first(m,list)
-    if a~=nil then return a end
-    return b
-end
-local function record(r)
-    local m=type(r.Metadata)=="table" and r.Metadata or {}
-    local id=first(r,{"Id","ID","ItemId","FishId"})
-    local variant=r.VariantId or m.VariantId or r.Variant or m.Variant or r.MutationId or m.MutationId
-    return {id=id,uuid=first(r,{"UUID","UniqueId"}),name=lookup(r,m,{"Name","DisplayName","ItemName","FishName"}),
-        rarity=lookup(r,m,{"Rarity","Tier","TierName"}), variant=variant,
-        weight=lookup(r,m,{"Weight","weight"}),qty=first(r,{"Quantity","Amount"}),
-        enchant=lookup(r,m,{"EnchantId","Enchant"}),enchant2=lookup(r,m,{"EnchantId2"}),shiny=lookup(r,m,{"Shiny"}),fav=first(r,{"Favorited","Favorite"}),
-        metadata=m}
-end
-local function describe(r)
-    return "Id="..repr(r.id).." | Name="..repr(r.name).." | Rarity="..repr(r.rarity).." | Variant="..repr(r.variant).." | Weight="..repr(r.weight).." | Quantity="..repr(r.qty).." | Enchant="..repr(r.enchant).." | Enchant2="..repr(r.enchant2).." | Shiny="..repr(r.shiny)
-end
--- Catalog audit: attributes are read without executing descendants. The two
--- exact root modules below can be loaded only by an explicit button press.
-local catalog, enchantCatalog, catalogNotes = {}, {}, {}
-local catalogBusy = false
-local catalogLoaded = false
--- Optional curated definitions supplied by the owner from an authorized catalog.
--- Example format only: {category="Items",id=123,name="Example",rarity="SECRET",image="rbxassetid://123"}
--- Leave empty until the definitions have been verified. Observations below are not definitions.
-local APPROVED_CATALOG = {}
-local OBSERVED = { ["Items:966"]="Desert Snail", ["Items:1440"]="Clawfetti Crab" }
-local schemaNotes = {}
-local function categoryName(v)
-    if type(v)~="string" then return nil end
-    local n=v:lower():gsub("[^%w]","")
-    local aliases={fish="Items",fishes="Items",item="Items",items="Items",bait="Baits",baits="Baits",
-        fishingrod="Fishing Rods",fishingrods="Fishing Rods",rod="Fishing Rods",rods="Fishing Rods",
-        boat="Boats",boats="Boats",pet="Pets",pets="Pets",totem="Totems",totems="Totems",
-        charm="Charms",charms="Charms",lantern="Lanterns",lanterns="Lanterns",halo="Halos",halos="Halos",
-        potion="Potions",potions="Potions",booth="Booths",booths="Booths",emote="Emotes",emotes="Emotes",
-        petegg="Pet Eggs",peteggs="Pet Eggs",finisher="Finishers",finishers="Finishers"}
-    return aliases[n]
-end
-local function getId(t) return first(t,{"Id","ID","ItemId","FishId","EnchantId"}) end
-local function idKey(id)
-    if type(id)=="number" and id==id and id>=0 and id<math.huge then return tostring(id) end
-    if type(id)=="string" and id:match("^%d+$") then return tostring(tonumber(id)) end
-end
-local function addCatalog(cat,id,name,rarity,image,src,isEnchant)
-    local key=idKey(id)
-    if not key or type(name)~="string" or name=="" then return end
-    local target=isEnchant and enchantCatalog or catalog
-    local k=isEnchant and key or ((cat or "UNSCOPED")..":"..key)
-    local row=target[k]
-    if not row then
-        target[k]={name=clean(name,100),rarity=rarity,image=image,source=src,conflict=false}
-    elseif row.name~=clean(name,100) or (row.rarity~=nil and rarity~=nil and tostring(row.rarity)~=tostring(rarity)) then
-        row.conflict=true
-    else
-        if row.rarity==nil then row.rarity=rarity end
-        if row.image==nil then row.image=image
-        elseif image~=nil and tostring(row.image)~=tostring(image) then row.image=nil; row.imageConflict=true end
-        if row.imageConflict then row.image=nil end
-    end
-end
-local function readDefinition(t,cat,src,isEnchant)
-    local inner=type(t.Data)=="table" and t.Data or (type(t.ItemData)=="table" and t.ItemData or {})
-    local id=getId(t) or getId(inner)
-    local name=lookup(t,inner,{"Name","DisplayName","ItemName","FishName","EnchantName"})
-    local rarity=lookup(t,inner,{"Rarity","TierName","Tier"})
-    local image=lookup(t,inner,{"Icon","IconId","Image","ImageId","Thumbnail","ImageAssetId","IconAssetId"})
-    local explicit=lookup(t,inner,{"Category","ItemType","Type"})
-    addCatalog(categoryName(explicit) or cat,id,name,rarity,image,src,isEnchant)
 end
 local function schema(t)
-    local out={}
-    for _,k in ipairs(keys(t)) do
-        if #out>=18 then out[#out+1]="..."; break end
-        out[#out+1]=clean(k,45)..":"..type(t[k])
-    end
-    return table.concat(out,", ")
-end
-for _,r in ipairs(APPROVED_CATALOG) do
-    local c=categoryName(r.category)
-    if c then addCatalog(c,r.id,r.name,r.rarity,r.image,"owner-approved catalog",false) end
-end
-local function scanAttributes()
-    for _,rootName in ipairs({"Items","Enchants"}) do
-        local folder=RS:FindFirstChild(rootName)
-        if folder then
-            local objs=folder:GetDescendants(); local n=0; local attrKeys={}; local samples=0
-            catalogNotes[#catalogNotes+1]=rootName.." class="..folder.ClassName
-            for _,obj in ipairs(objs) do
-                n=n+1; if n>12000 then break end
-                local ok,a=pcall(function() return obj:GetAttributes() end)
-                if ok and type(a)=="table" then
-                    for _,k in ipairs(keys(a)) do local key=tostring(k)..":"..type(a[k]); attrKeys[key]=(attrKeys[key] or 0)+1 end
-                    if getId(a)~=nil and samples<6 then samples=samples+1; schemaNotes[#schemaNotes+1]=rootName.." attributes sample: "..clean(obj.Name,60).." | "..schema(a) end
-                end
-                if ok and type(a)=="table" and getId(a)~=nil then
-                    -- Instance name is not proof of a display name; require explicit fields.
-                    local cat=categoryName(a.Category or a.ItemType or a.Type)
-                    readDefinition(a,cat,"attributes:"..obj:GetFullName(),rootName=="Enchants")
-                end
-            end
-            catalogNotes[#catalogNotes+1]=rootName.." attributes inspected="..math.min(n,12000)
-            local parts={}; for _,k in ipairs(keys(attrKeys)) do if #parts>=35 then break end; parts[#parts+1]=k.."="..attrKeys[k] end
-            schemaNotes[#schemaNotes+1]=rootName.." attribute keys: "..(#parts>0 and table.concat(parts,", ") or "none")
-        else catalogNotes[#catalogNotes+1]=rootName.." root unavailable" end
-    end
-end
-local function scanCatalogTable(root,rootName)
-    local seen,n,capped={},0,false
-    local sampleCount=0
-    schemaNotes[#schemaNotes+1]=rootName.." root return schema: "..schema(root)
-    local function walk(t,cat,depth,path)
-        if seen[t] then return end
-        if n>=15000 or depth>9 then capped=true; return end
-        seen[t]=true; n=n+1
-        local direct=categoryName(first(t,{"Category","ItemType","Type"})) or cat
-        readDefinition(t,direct,path,rootName=="Enchants")
-        if sampleCount<12 and (depth<=1 or getId(t)~=nil or (type(t.Data)=="table" and getId(t.Data)~=nil)) then
-            sampleCount=sampleCount+1
-            schemaNotes[#schemaNotes+1]=clean(path,140).." => "..schema(t)
-            if type(t.Data)=="table" then schemaNotes[#schemaNotes+1]="  Data: "..schema(t.Data) end
+    if type(t)~='table' then return type(t) end
+    local a={}
+    for k,v in pairs(t) do
+        if type(k)=='string' and #k<70 and not k:lower():find('token') and not k:lower():find('password') and not k:lower():find('key') then
+            a[#a+1]=clean(k,60)..':'..type(v)
+            if #a>=50 then break end
         end
-        for k,v in pairs(t) do
-            if n>=15000 then capped=true; break end
-            if type(v)=="table" and (type(k)=="number" or type(k)=="string") and not private(k) then
-                walk(v,categoryName(k) or direct,depth+1,pathjoin(path,k))
+    end
+    table.sort(a); return table.concat(a,', ')
+end
+local function loadExact(folder,name)
+    local f=RS:FindFirstChild(folder)
+    local m=f and f:FindFirstChild(name)
+    if not m or not m:IsA('ModuleScript') then error(folder..'.'..name..' not found') end
+    return require(m)
+end
+local function selectField(inner,outer,keys)
+    local v=val(inner,keys); if v~=nil then return v end
+    return val(outer,keys)
+end
+local function imageFields(inner,outer)
+    local a={}
+    for _,pair in ipairs({{'Data',inner},{'Root',outer}}) do
+        local t=pair[2]
+        if type(t)=='table' then
+            for _,k in ipairs({'Image','ImageId','ImageID','Icon','IconId','IconID','Thumbnail','ThumbnailId','ImageAssetId','IconAssetId','AssetId','TextureId'}) do
+                local v=rawget(t,k)
+                if type(v)=='string' or type(v)=='number' then a[#a+1]=pair[1]..'.'..k..'='..clean(v,100) end
             end
         end
     end
-    walk(root,nil,0,"ReplicatedStorage."..rootName)
-    catalogNotes[#catalogNotes+1]=rootName.." tables="..n.." | capped="..tostring(capped)
+    return #a>0 and table.concat(a,'; ') or nil
 end
-local function loadCatalog()
-    catalogLoaded=true
-    for _,rootName in ipairs({"Items","Enchants"}) do
-        local m=RS:FindFirstChild(rootName)
-        if m and m:IsA("ModuleScript") then
-            local finished,ok,result=false,false,nil
-            task.spawn(function() ok,result=pcall(require,m); finished=true end)
-            local deadline=os.clock()+8
-            while not finished and os.clock()<deadline do task.wait(.1) end
-            if not finished then catalogNotes[#catalogNotes+1]=rootName.." require timed out (late result ignored)"
-            elseif ok and type(result)=="table" then
-                local good,err=pcall(scanCatalogTable,result,rootName)
-                if not good then catalogNotes[#catalogNotes+1]=rootName.." parse error: "..clean(err,120) end
-            else catalogNotes[#catalogNotes+1]=rootName.." return="..type(result).." | "..(ok and "not a table; no unknown functions called" or clean(result,150)) end
-        else catalogNotes[#catalogNotes+1]=rootName.." not a root ModuleScript; not executed" end
-    end
+local function decode(util,id)
+    local ok,r=pcall(function() return util:GetItemData(id) end)
+    if not ok then return {error=clean(r,160)} end
+    if type(r)~='table' then return {error='returned '..type(r)} end
+    local d=type(r.Data)=='table' and r.Data or r
+    local rid=selectField(d,r,{'Id','ID','ItemId','FishId'})
+    if rid~=nil and tostring(rid)~=tostring(id) then return {error='returned ID mismatch: '..clean(rid)} end
+    local category=selectField(d,r,{'Category','ItemType','Type'})
+    local name=selectField(d,r,{'Name','DisplayName','ItemName','FishName'})
+    local rarity=selectField(d,r,{'Rarity','TierName','Tier'})
+    return {name=type(name)=='string' and name or nil,rarity=rarity,image=imageFields(d,r),category=category,
+        rootSchema=schema(r),dataSchema=schema(d),idConfirmed=rid~=nil}
 end
-local function matchCatalog(cat,id)
-    local key=idKey(id); if not key then return nil,nil end
-    local exact=catalog[cat..":"..key]
-    if exact and not exact.conflict then return exact,"CATEGORY MATCH" end
-    if exact and exact.conflict then return nil,"CONFLICT" end
-    local candidate=catalog["UNSCOPED:"..key]
-    if candidate and not candidate.conflict then return candidate,"UNSCOPED CANDIDATE" end
-    return nil,candidate and "CONFLICT" or "UNMAPPED"
-end
-local function normalizedVariant(v)
-    if type(v)=="string" and v~="" then return v end
-    if type(v)=="table" then
-        local k=first(v,{"key","Key","Name","VariantId"})
-        if type(k)=="string" and k~="" then return k end
-    end
-    if type(v)=="number" then return "ID:"..tostring(v) end
-    return nil
-end
-
-local previous
-local lastCandidate={}
 local function scan()
-    local root,src=source()
-    if not root then return "KIMS DATA ENGINE V6.0\nERROR: "..src,nil end
-    local lines,omitted={},0
-    local function emit(s) if #lines<MAX_REPORT then lines[#lines+1]=s else omitted=omitted+1 end end
-    local snap={ids={},mastery={},complete=true,duplicates=0,records=0}
-    emit("KIMS DATA ENGINE V6.0 | BACKGROUND CATALOG & INVENTORY")
-    emit("Account: "..player.Name.." | UTC: "..os.date("!%Y-%m-%d %H:%M:%S"))
-    emit("Source: "..src.." | READ ONLY | ? = not supplied")
-    emit("Inventory UI dependency=NONE | polling interval=15s | no external sync")
-    emit("Coins="..repr(root.Coins).." | Level="..repr(root.Level).." | XP="..repr(root.XP).." | RAP="..repr(root.RAP))
-    local masteryLinks={}
-    if type(root.CaughtFishMastery)=="table" then
-        for k,r in pairs(root.CaughtFishMastery) do
-            if type(k)=="string" and type(r)=="table" and type(r.Count)=="number" then
-                snap.mastery[k]=r.Count
-                local id=first(r,{"Id","ID","ItemId","FishId"})
-                if id~=nil then
-                    local key=type(id)..":"..tostring(id)
-                    masteryLinks[key]=masteryLinks[key] or {}
-                    masteryLinks[key][#masteryLinks[key]+1]=k
-                end
-            end
+    local replion=loadExact('Packages','Replion')
+    local data=replion.Client:GetReplion('Data')
+    if not data or data.Destroyed then error('Data not ready; retry when loaded') end
+    local root=data:Get()
+    if type(root)~='table' or type(root.Inventory)~='table' or type(root.Inventory.Items)~='table' then error('Inventory.Items unavailable') end
+    local util=loadExact('Shared','ItemUtility')
+    if type(util)~='table' or type(util.GetItemData)~='function' then error('ItemUtility.GetItemData unavailable') end
+    local groups,ids={},{}
+    local total,missing,weighted=0,0,0
+    for _,item in pairs(root.Inventory.Items) do
+        if type(item)=='table' then
+            total=total+1
+            local id=val(item,{'Id','ID','ItemId'})
+            if type(id)=='number' and id==id and id>=0 and id<math.huge and id%1==0 then
+                local g=groups[id]
+                if not g then g={count=0}; groups[id]=g; ids[#ids+1]=id end
+                g.count=g.count+1
+                local m=type(item.Metadata)=='table' and item.Metadata or {}
+                local w=selectField(m,item,{'Weight','weight'})
+                if type(w)=='number' then weighted=weighted+1 end
+            else missing=missing+1 end
         end
     end
-    local mappedRecords, candidateRecords, mappedGroups, candidateGroups=0,0,0,0
-    local cats={}; local equipped={}; local named,rare,variantCount,unique=0,0,0,0
-    local resolvedName,resolvedRarity,resolvedImage=0,0,0
-    if type(root.Inventory)~="table" then snap.complete=false; emit("Inventory unavailable")
-    else
-        for _,cat in ipairs(keys(root.Inventory)) do
-            local collection=root.Inventory[cat]
-            if type(cat)=="string" and type(collection)=="table" then
-                local c={count=0,groups={},missing=0,weighted=0,variants=0,metaFields={},samples={}}; cats[cat]=c
-                for _,k in ipairs(keys(collection)) do
-                    local raw=collection[k]
-                    if type(raw)=="table" then
-                        if snap.records>=MAX_RECORDS then snap.complete=false; break end
-                        local r=record(raw); local catalogRow,match=matchCatalog(cat,r.id)
-                        if match=="CATEGORY MATCH" then
-                            mappedRecords=mappedRecords+1
-                            r.name=r.name or catalogRow.name
-                            r.rarity=r.rarity or catalogRow.rarity
-                            if catalogRow.image~=nil then resolvedImage=resolvedImage+1 end
-                        elseif match=="UNSCOPED CANDIDATE" then candidateRecords=candidateRecords+1 end
-                        snap.records=snap.records+1; c.count=c.count+1
-                        if lookup(raw,r.metadata,{"Name","DisplayName","ItemName","FishName"})~=nil then named=named+1 end
-                        if lookup(raw,r.metadata,{"Rarity","Tier","TierName"})~=nil then rare=rare+1 end
-                        if r.name~=nil then resolvedName=resolvedName+1 end
-                        if r.rarity~=nil then resolvedRarity=resolvedRarity+1 end
-                        if r.variant~=nil then variantCount=variantCount+1; c.variants=c.variants+1 end
-                        if type(r.weight)=="number" then c.weighted=c.weighted+1 end
-                        for _,mk in ipairs(keys(r.metadata)) do local f=tostring(mk)..":"..type(r.metadata[mk]); c.metaFields[f]=(c.metaFields[f] or 0)+1 end
-                        if r.uuid and type(r.uuid)=="string" then
-                            if snap.ids[r.uuid] then snap.duplicates=snap.duplicates+1; snap.complete=false
-                            else snap.ids[r.uuid]={cat=cat,id=r.id,desc=describe(r)} end
-                            if r.uuid==root.EquippedId or r.uuid==root.EquippedBaitUUID or r.uuid==root.EquippedPetUUID or r.uuid==root.EquippedSkinUUID then equipped[#equipped+1]=cat.." | "..describe(r) end
-                        else c.missing=c.missing+1; snap.complete=false end
-                        local gid=r.id~=nil and (type(r.id)..":"..tostring(r.id)) or "unknown"
-                        local g=c.groups[gid]
-                        if not g then g={id=r.id,n=0,qty=0,qtyFields=0,names={},rarities={},variants={},sample=describe(r)}; c.groups[gid]=g; unique=unique+1 end
-                        g.n=g.n+1
-                        if type(r.qty)=="number" then g.qty=g.qty+r.qty; g.qtyFields=g.qtyFields+1 end
-                        if r.name~=nil then g.names[repr(r.name)]=true end
-                        if r.rarity~=nil then g.rarities[repr(r.rarity)]=true end
-                        if r.variant~=nil then g.variants[normalizedVariant(r.variant) or repr(r.variant)]=true end
-                        if #c.samples<3 and (r.weight~=nil or r.variant~=nil or r.enchant~=nil) then c.samples[#c.samples+1]=describe(r) end
-                    else snap.complete=false end
-                end
-            else snap.complete=false end
-        end
+    table.sort(ids)
+    local lines={'KIMS DATA ENGINE V7.0 | ITEMUTILITY TEST', 'Account: '..clean(player.Name)..' | UTC: '..os.date('!%Y-%m-%d %H:%M:%S'),
+        'Inventory UI dependency=NONE | read only | no external sync',
+        'Scope=Inventory.Items only; contains fish and non-fish items',
+        'Coins='..clean(root.Coins)..' | Level='..clean(root.Level)..' | XP='..clean(root.XP)..' | RAP='..clean(root.RAP),
+        'Direct records='..total..' | Unique numeric IDs='..#ids..' | Missing/invalid ID='..missing..' | Weighted records='..weighted}
+    local rows,examples={},{}
+    local names,rarities,images,errors,recordNames=0,0,0,0,0
+    local max=math.min(#ids,2000)
+    for i=1,max do
+        local id=ids[i]; local r=decode(util,id); local g=groups[id]
+        if r.name then names=names+1; recordNames=recordNames+g.count end
+        if r.rarity~=nil then rarities=rarities+1 end
+        if r.image then images=images+1 end
+        if r.error then errors=errors+1 end
+        if r.rootSchema and #examples<6 then examples[#examples+1]='ID '..id..' Root: '..r.rootSchema..' | Data: '..r.dataSchema end
+        rows[#rows+1]='ID='..id..' | records='..g.count..' | Name='..clean(r.name)..' | RarityRaw='..clean(r.rarity)..' | CategoryRaw='..clean(r.category)..' | ImageCandidates='..clean(r.image,400)..' | ID echoed='..tostring(r.idConfirmed==true)..(r.error and (' | ERROR='..r.error) or '')
+        if i%40==0 then task.wait() end
     end
-    emit("--- SUMMARY ---")
-    emit("Direct records="..snap.records.." | Category/Id groups="..unique.." | Duplicates="..snap.duplicates)
-    emit("Records with explicit Name="..named.." | Rarity="..rare.." | Variant="..variantCount)
-    emit("Complete direct UUID coverage="..tostring(snap.complete).." | Direct records are NOT verified fish counts")
-    emit("Catalog category-matched records="..mappedRecords.." | unscoped candidate records="..candidateRecords)
-    emit("Resolved records: name="..resolvedName.." | rarity raw="..resolvedRarity.." | image raw="..resolvedImage)
-    emit("Numeric rarity/image raw are not verified labels or rendered fish images.")
-    emit("--- CATALOG STATUS ---")
-    emit("Root load attempted="..tostring(catalogLoaded))
-    emit("Catalog keys="..#keys(catalog).." | Enchant keys="..#keys(enchantCatalog))
-    for _,note in ipairs(catalogNotes) do emit(note) end
-    if #keys(catalog)==0 then emit("No explicit definitions yet. CATALOG / CONFIRM loads only exact Items/Enchants roots if authorized.") end
-    for _,note in ipairs(schemaNotes) do emit(note) end
-    emit("--- EQUIPPED UUID MATCHES ---")
-    for _,v in ipairs(equipped) do emit(v) end
-    if #equipped==0 then emit("No explicit equipped UUID match") end
-    emit("--- LIVE DIFF ---")
-    if previous and previous.complete and snap.complete then
-        local added,removed,changes={},0,{}
-        for id,r in pairs(snap.ids) do if not previous.ids[id] then added[#added+1]=r end end
-        for id in pairs(previous.ids) do if not snap.ids[id] then removed=removed+1 end end
-        for k,v in pairs(snap.mastery) do if previous.mastery[k]~=nil and v~=previous.mastery[k] then changes[#changes+1]={name=k,delta=v-previous.mastery[k]} end end
-        emit("New UUID="..#added.." | Missing UUID="..removed.." | Mastery changes="..#changes)
-        for i,r in ipairs(added) do if i<=20 then emit("NEW: "..r.cat.." | "..r.desc) end end
-        for i,r in ipairs(changes) do if i<=20 then emit("MASTERY: "..r.name.." | delta="..r.delta) end end
-        if previous.complete and snap.complete and #added==1 and removed==0 and #changes==1 and changes[1].delta==1 and added[1].cat=="Items" and added[1].id~=nil then
-            local ck="Items:"..tostring(added[1].id)
-            local prev=lastCandidate[ck]
-            if not prev then prev={name=changes[1].name,count=0,conflict=false}; lastCandidate[ck]=prev end
-            if prev.name~=changes[1].name then prev.conflict=true else prev.count=prev.count+1 end
-            if OBSERVED[ck] and OBSERVED[ck]~=changes[1].name then prev.conflict=true end
-            emit("CANDIDATE MATCH ONLY: "..ck.." -> "..changes[1].name.." | independent observations this run="..prev.count.." | conflict="..tostring(prev.conflict))
-        else emit("No unambiguous 1-to-1 candidate this interval; do not pair lists by order") end
-    else emit("Baseline created or incomplete snapshot; no reliable diff") end
-    for _,k in ipairs(keys(OBSERVED)) do emit("Prior observation (unverified): "..k.." -> "..OBSERVED[k]) end
-    for _,k in ipairs(keys(lastCandidate)) do local r=lastCandidate[k]; emit("Session observation (unverified): "..k.." -> "..r.name.." | count="..r.count.." | conflict="..tostring(r.conflict)) end
-    emit("--- MASTERY EXPLICIT ID CANDIDATES ---")
-    local links=keys(masteryLinks); emit("Distinct explicit mastery IDs="..#links)
-    for i,k in ipairs(links) do if i<=30 then emit(k.." -> "..table.concat(masteryLinks[k]," / ").." | candidate; namespace not verified") end end
-    emit("--- CATEGORY SCHEMA ---")
-    for _,cat in ipairs(keys(cats)) do
-        local c=cats[cat]; emit(cat.." | records="..c.count.." | ID groups="..#keys(c.groups).." | weighted="..c.weighted.." | variant="..c.variants.." | missing UUID="..c.missing)
-        local mf={}; for _,k in ipairs(keys(c.metaFields)) do mf[#mf+1]=k.."="..c.metaFields[k] end
-        if #mf>0 then emit("Metadata: "..table.concat(mf,", ")) end
-        for _,s in ipairs(c.samples) do emit("Sample: "..s) end
-    end
-    emit("--- ID GROUPS (CATEGORY-SPECIFIC) ---")
-    local groupLines=0
-    for _,cat in ipairs(keys(cats)) do
-        for _,k in ipairs(keys(cats[cat].groups)) do
-            local g=cats[cat].groups[k]
-            local function join(t) local a=keys(t); return #a>0 and table.concat(a," / ") or "?" end
-            groupLines=groupLines+1
-            local row,match=matchCatalog(cat,g.id)
-            local extra=" | Catalog="..(match or "UNMAPPED")
-            local observed=OBSERVED[cat..":"..tostring(g.id)]
-            if not row and observed then extra=extra.." | ObservedCandidate="..observed end
-            if row then
-                extra=extra.." | CatalogName="..repr(row.name).." | CatalogRarityRaw="..repr(row.rarity).." | ImageRaw="..repr(row.image).." | Source="..clean(row.source,180)
-                if match=="CATEGORY MATCH" then mappedGroups=mappedGroups+1 else candidateGroups=candidateGroups+1 end
-            end
-            emit(cat.." | Id="..repr(g.id).." | records="..g.n.." | explicit qty sum="..g.qty.." ("..g.qtyFields.." records) | Name="..join(g.names).." | Rarity="..join(g.rarities).." | Variants="..join(g.variants)..extra)
-        end
-    end
-    emit("--- CATALOG COVERAGE ---")
-    emit("Category-matched groups="..mappedGroups.." / "..unique.." | unscoped candidates="..candidateGroups)
-    emit("--- ENCHANT DEFINITIONS ---")
-    for _,k in ipairs(keys(enchantCatalog)) do local r=enchantCatalog[k]; emit("EnchantId="..k.." | "..(r.conflict and "CONFLICT" or r.name).." | Source="..clean(r.source,180)) end
-    if omitted>0 then lines[#lines+1]="REPORT LIMIT: "..omitted.." lines omitted" end
-    return table.concat(lines,"\n"),snap,{mapped=mappedGroups,groups=unique,records=snap.records,names=resolvedName,rarity=resolvedRarity,images=resolvedImage}
+    lines[#lines+1]='--- COVERAGE (UNIQUE IDs) ---'
+    lines[#lines+1]='Attempted='..max..'/'..#ids..' | Names='..names..' | RarityRaw='..rarities..' | ImageCandidates='..images..' | Errors='..errors
+    lines[#lines+1]='Records with resolved name='..recordNames..'/'..total
+    lines[#lines+1]='Raw rarity numbers and images are candidates, not verified labels or artwork. Missing fields remain ?.'
+    lines[#lines+1]='--- DEFINITION SCHEMA SAMPLES ---'
+    for _,s in ipairs(examples) do lines[#lines+1]=s end
+    lines[#lines+1]='--- ITEM ID GROUPS ---'
+    for _,s in ipairs(rows) do lines[#lines+1]=s end
+    return table.concat(lines,'\n'),string.format('IDs %d | Names %d | Rarity %d | Images %d',max,names,rarities,images)
 end
-
--- Compact independent status panel: never opens or interacts with the game inventory.
-local gui=Instance.new("ScreenGui"); gui.Name="KIMS_DATA_ENGINE_V6"; gui.ResetOnSpawn=false; gui.DisplayOrder=150; gui.Parent=parent
-local frame=Instance.new("Frame"); frame.AnchorPoint=Vector2.new(0,1); frame.Position=UDim2.new(0,8,1,-8); frame.Size=UDim2.fromOffset(320,108); frame.BackgroundColor3=Color3.fromRGB(16,22,32); frame.Parent=gui
-local corner=Instance.new("UICorner"); corner.CornerRadius=UDim.new(0,10); corner.Parent=frame
-local function label(text,x,y,w,h)
-    local l=Instance.new("TextLabel"); l.Position=UDim2.fromOffset(x,y); l.Size=UDim2.fromOffset(w,h); l.BackgroundTransparency=1; l.Text=text; l.TextColor3=Color3.fromRGB(220,235,245); l.Font=Enum.Font.GothamBold; l.TextSize=12; l.TextXAlignment=Enum.TextXAlignment.Left; l.TextWrapped=true; l.Parent=frame; return l
+local gui=Instance.new('ScreenGui'); gui.Name='KIMS_DATA_ENGINE_V7'; gui.ResetOnSpawn=false; gui.DisplayOrder=150; gui.Parent=parent
+local frame=Instance.new('Frame'); frame.AnchorPoint=Vector2.new(0,1); frame.Position=UDim2.new(0,8,1,-8); frame.Size=UDim2.fromOffset(310,112); frame.BackgroundColor3=Color3.fromRGB(16,22,32); frame.Parent=gui
+local corner=Instance.new('UICorner'); corner.CornerRadius=UDim.new(0,10); corner.Parent=frame
+local function label(t,x,y,w,h)
+    local l=Instance.new('TextLabel'); l.Position=UDim2.fromOffset(x,y); l.Size=UDim2.fromOffset(w,h); l.BackgroundTransparency=1; l.Text=t; l.TextColor3=Color3.fromRGB(220,235,245); l.Font=Enum.Font.GothamBold; l.TextSize=12; l.TextXAlignment=Enum.TextXAlignment.Left; l.TextWrapped=true; l.Parent=frame; return l
 end
-label("KIMS TECH | DATA ENGINE V6.0",8,4,270,20)
-local status=label("Loading...",8,25,304,38)
-local busy,attributesScanned,auto=true,false,true
-local latest=""
-local lastGoodTime
-local details=Instance.new("ScrollingFrame"); details.Visible=false; details.Position=UDim2.fromOffset(8,108); details.Size=UDim2.new(1,-16,1,-116); details.CanvasSize=UDim2.new(); details.AutomaticCanvasSize=Enum.AutomaticSize.Y; details.ScrollBarThickness=6; details.BackgroundColor3=Color3.fromRGB(9,14,23); details.Parent=frame
-local report=Instance.new("TextLabel"); report.Size=UDim2.new(1,-12,0,0); report.AutomaticSize=Enum.AutomaticSize.Y; report.Position=UDim2.fromOffset(6,6); report.BackgroundTransparency=1; report.TextColor3=Color3.fromRGB(220,231,242); report.Font=Enum.Font.Code; report.TextSize=12; report.TextXAlignment=Enum.TextXAlignment.Left; report.TextYAlignment=Enum.TextYAlignment.Top; report.TextWrapped=true; report.Text=""; report.Parent=details
-local function refresh(reset)
-    if busy or catalogBusy or not gui.Parent then return end
-    busy=true; status.Text="Scanning local data..."
-    if reset then previous=nil end
+label('KIMS TECH | ITEM RESOLVER V7.0',8,4,266,20)
+local status=label('Ready. TEST in authorized environment.',8,25,294,42)
+local latest,busy='',false
+local details=Instance.new('ScrollingFrame'); details.Position=UDim2.fromOffset(8,112); details.Size=UDim2.new(1,-16,1,-120); details.CanvasSize=UDim2.new(); details.AutomaticCanvasSize=Enum.AutomaticSize.Y; details.Visible=false; details.BackgroundColor3=Color3.fromRGB(9,14,23); details.Parent=frame
+local report=Instance.new('TextLabel'); report.Size=UDim2.new(1,-12,0,0); report.AutomaticSize=Enum.AutomaticSize.Y; report.Position=UDim2.fromOffset(6,6); report.BackgroundTransparency=1; report.TextColor3=Color3.fromRGB(220,235,245); report.TextXAlignment=Enum.TextXAlignment.Left; report.TextYAlignment=Enum.TextYAlignment.Top; report.TextWrapped=true; report.Font=Enum.Font.Code; report.TextSize=12; report.Text=''; report.Parent=details
+local function btn(t,x,y,w,fn)
+    local b=Instance.new('TextButton'); b.Position=UDim2.fromOffset(x,y); b.Size=UDim2.fromOffset(w,28); b.BackgroundColor3=Color3.fromRGB(37,55,76); b.TextColor3=Color3.fromRGB(245,248,252); b.Text=t; b.Font=Enum.Font.GothamBold; b.TextSize=12; b.Parent=frame; b.Activated:Connect(fn); return b
+end
+local function run()
+    if busy then return end
+    busy=true; latest=''; report.Text=''; status.Text='Testing ItemUtility...'
     task.spawn(function()
-        if not attributesScanned then
-            attributesScanned=true
-            local ok,err=pcall(scanAttributes)
-            if not ok then catalogNotes[#catalogNotes+1]="Attribute error: "..clean(err,120) end
-        end
-        local ok,txt,snap,coverage=pcall(scan)
+        local ok,result,summary=pcall(scan)
         if not gui.Parent then return end
-        if ok and snap then
-            latest=txt; report.Text=txt; previous=snap; lastGoodTime=os.date("%H:%M:%S")
-            status.Text=string.format("%s | %d records | mapping %d/%d\nName %d • Rarity %d • Image %d",auto and "AUTO" or "PAUSE",coverage.records,coverage.mapped,coverage.groups,coverage.names,coverage.rarity,coverage.images)
-        else
-            status.Text="Scan failed • last good "..(lastGoodTime or "none")
-            if latest=="" then latest=ok and txt or ("ERROR: "..clean(txt,250)); report.Text=latest end
-        end
-        busy=false
+        latest=ok and result or ('KIMS DATA ENGINE V7.0\nERROR: '..clean(result,300))
+        report.Text=latest; status.Text=ok and summary or 'TEST FAILED | COPY REPORT'; busy=false
     end)
 end
-local function btn(text,x,y,w,callback)
-    local b=Instance.new("TextButton"); b.Position=UDim2.fromOffset(x,y); b.Size=UDim2.fromOffset(w,27); b.BackgroundColor3=Color3.fromRGB(37,55,76); b.TextColor3=Color3.fromRGB(245,248,252); b.Text=text; b.Font=Enum.Font.GothamBold; b.TextSize=11; b.Parent=frame; b.Activated:Connect(callback); return b
-end
-btn("X",287,3,25,function() gui:Destroy() end)
-btn("SCAN",8,70,48,function() refresh(false) end)
-local autoBtn; autoBtn=btn("AUTO ON",60,70,62,function() auto=not auto; autoBtn.Text=auto and "AUTO ON" or "PAUSED"; if auto then refresh(false) else status.Text="PAUSED • last scan "..(lastGoodTime or "none") end end)
-local catalogButton; catalogButton=btn("CATALOG",126,70,65,function()
-    if busy or catalogBusy then return end
-    if catalogLoaded then status.Text="Catalog already attempted • COPY report for diagnostics"; return end
-    if catalogButton.Text~="CONFIRM" then catalogButton.Text="CONFIRM"; status.Text="Optional root module initialization. Confirm only if authorized."; return end
-    catalogBusy=true; catalogButton.Text="LOADING"; status.Text="Loading exact catalog roots..."
-    task.spawn(function()
-        local ok,err=pcall(loadCatalog)
-        if not gui.Parent then return end
-        if not ok then catalogNotes[#catalogNotes+1]="Catalog error: "..clean(err,120) end
-        catalogBusy=false; catalogButton.Text="DONE"; refresh(false)
-    end)
-end)
-local copyBtn; copyBtn=btn("COPY",195,70,52,function()
-    if latest=="" then status.Text="Belum ada laporan"; return end
-    local candidates,seen={},{}
-    local function add(fn) if type(fn)=="function" and not seen[fn] then seen[fn]=true; candidates[#candidates+1]=fn end end
+btn('X',278,3,24,function() gui:Destroy() end)
+btn('TEST',8,75,80,run)
+local copy; copy=btn('COPY REPORT',94,75,120,function()
+    if busy or latest=='' then status.Text=busy and 'Test running...' or 'Run TEST first'; return end
+    local candidates={}
+    local function add(f) if type(f)=='function' then candidates[#candidates+1]=f end end
     add(setclipboard); add(toclipboard)
-    if type(getgenv)=="function" then local ok,env=pcall(getgenv); if ok and type(env)=="table" then add(env.setclipboard); add(env.toclipboard) end end
-    if type(clipboard)=="table" then add(clipboard.set) end
-    for _,fn in ipairs(candidates) do
-        local ok,result=pcall(fn,latest)
-        if ok and result~=false then copyBtn.Text="COPIED"; task.delay(2,function() if copyBtn.Parent then copyBtn.Text="COPY" end end); return end
+    if type(clipboard)=='table' then add(clipboard.set) end
+    for _,f in ipairs(candidates) do
+        local ok,res=pcall(f,latest)
+        if ok and res~=false then copy.Text='COPIED'; task.delay(2,function() if copy.Parent then copy.Text='COPY REPORT' end end); return end
     end
-    status.Text="Clipboard gagal / tidak didukung"
+    status.Text='Clipboard unsupported | VIEW report'
 end)
-copyBtn.BackgroundColor3=Color3.fromRGB(16,110,96)
-local viewBtn; viewBtn=btn("VIEW",251,70,61,function()
-    details.Visible=not details.Visible
-    frame.Size=details.Visible and UDim2.new(.9,-8,.8,0) or UDim2.fromOffset(320,108)
-    viewBtn.Text=details.Visible and "HIDE" or "VIEW"
-end)
-busy=false; refresh(true)
-task.spawn(function()
-    while gui.Parent do
-        task.wait(15)
-        if gui.Parent and auto then refresh(false) end
-    end
+copy.BackgroundColor3=Color3.fromRGB(16,110,96)
+local view; view=btn('VIEW',220,75,82,function()
+    details.Visible=not details.Visible; frame.Size=details.Visible and UDim2.new(.9,-8,.8,0) or UDim2.fromOffset(310,112); view.Text=details.Visible and 'HIDE' or 'VIEW'
 end)
