@@ -1,12 +1,12 @@
--- KIMS DATA ENGINE V8.0 | owned catalog diagnostics / local JSON export
--- Authorized client/developer environment only. No game writes or remote calls.
--- Does not execute arbitrary child modules or upload data. Exact requires can initialize modules.
+-- KIMS DATA ENGINE V9 | opt-in snapshot sync for authorized accounts
+-- Authorized client/developer environment only. No game writes or game remote calls.
+-- Explicit START sends only owned catalog summary to KIMS HTTPS endpoint.
 local RS=game:GetService('ReplicatedStorage')
 local HS=game:GetService('HttpService')
 local player=game:GetService('Players').LocalPlayer
 local parent=player:WaitForChild('PlayerGui',10)
 assert(parent,'PlayerGui unavailable')
-for _,name in ipairs({'KIMS_DATA_ENGINE_V6','KIMS_DATA_ENGINE_V7','KIMS_DATA_ENGINE_V8'}) do
+for _,name in ipairs({'KIMS_DATA_ENGINE_V6','KIMS_DATA_ENGINE_V7','KIMS_DATA_ENGINE_V8','KIMS_DATA_ENGINE_V9'}) do
     local old=parent:FindFirstChild(name); if old then old:Destroy() end
 end
 local function scalar(v)
@@ -69,7 +69,7 @@ local function scan()
     local data=replion.Client:GetReplion('Data'); assert(data and not data.Destroyed,'Data not ready')
     local root=data:Get(); assert(type(root)=='table' and type(root.Inventory)=='table','Inventory unavailable')
     local util=loadExact('Shared','ItemUtility'); assert(type(util)=='table' and type(util.GetItemData)=='function','GetItemData unavailable')
-    local out={schema='kims.catalog.snapshot.v8',captured_at_utc=os.date('!%Y-%m-%dT%H:%M:%SZ'),scope='owned inventory only',account={username=player.Name,coins=scalar(root.Coins),level=scalar(root.Level),xp=scalar(root.XP),rap=scalar(root.RAP)},catalog={},categories={},equipped={},enchant_ids={},tier_audit={},coverage={records=0,groups=0,resolved=0,resolved_records=0,icons=0,unresolved=0,missing_id=0,complete=true},notes={'No website upload. No actions on inventory. Icon is asset reference, not verified web rendering. Raw tier is not an official label. Counts are records, not stack quantity.'}}
+    local out={schema='kims.catalog.snapshot.v8',captured_at_utc=os.date('!%Y-%m-%dT%H:%M:%SZ'),scope='owned inventory only',account={username=player.Name,user_id=tostring(player.UserId),coins=scalar(root.Coins),level=scalar(root.Level),xp=scalar(root.XP),rap=scalar(root.RAP)},catalog={},categories={},equipped={},enchant_ids={},tier_audit={},coverage={records=0,groups=0,resolved=0,resolved_records=0,icons=0,unresolved=0,missing_id=0,complete=true},notes={'Opt-in website sync. No actions on inventory. Icon is asset reference, not verified web rendering. Raw tier is not an official label. Counts are records, not stack quantity.'}}
     local counts,cache,enchants={}, {}, {}
     local eq={rod=root.EquippedId,bait=root.EquippedBaitUUID,pet=root.EquippedPetUUID,skin=root.EquippedSkinUUID}
     local cats={}; for k,v in pairs(root.Inventory) do if type(k)=='string' and type(v)=='table' then cats[#cats+1]=k end end; table.sort(cats)
@@ -125,50 +125,49 @@ local function scan()
     local ok,t=pcall(loadExact,'Shared','TierUtility'); out.tier_audit=ok and tierAudit(t) or {note='TierUtility unavailable'}
     return out
 end
--- Local interface: no automatic polling, no server sync.
-local gui=Instance.new('ScreenGui'); gui.Name='KIMS_DATA_ENGINE_V8'; gui.ResetOnSpawn=false; gui.DisplayOrder=151; gui.Parent=parent
-local frame=Instance.new('Frame'); frame.AnchorPoint=Vector2.new(0,1); frame.Position=UDim2.new(0,8,1,-8); frame.Size=UDim2.fromOffset(324,218); frame.BackgroundColor3=Color3.fromRGB(13,21,34); frame.Parent=gui
-local corner=Instance.new('UICorner'); corner.CornerRadius=UDim.new(0,10); corner.Parent=frame
-local function label(t,x,y,w,h)
-    local l=Instance.new('TextLabel'); l.Position=UDim2.fromOffset(x,y); l.Size=UDim2.fromOffset(w,h); l.BackgroundTransparency=1; l.Text=t; l.TextColor3=Color3.fromRGB(221,240,248); l.Font=Enum.Font.GothamBold; l.TextSize=12; l.TextXAlignment=Enum.TextXAlignment.Left; l.TextWrapped=true; l.Parent=frame; return l
+-- No credentials stored or logged. Enter one scoped key privately, then START.
+local endpoint='https://stats.kims.asia/v2/sync.php'
+local gui=Instance.new('ScreenGui'); gui.Name='KIMS_DATA_ENGINE_V9'; gui.ResetOnSpawn=false; gui.DisplayOrder=151; gui.Parent=parent
+local frame=Instance.new('Frame'); frame.AnchorPoint=Vector2.new(0,1); frame.Position=UDim2.new(0,8,1,-8); frame.Size=UDim2.fromOffset(320,202); frame.BackgroundColor3=Color3.fromRGB(13,21,34); frame.Parent=gui
+local function text(class,t,x,y,w,h)
+ local l=Instance.new(class); l.Position=UDim2.fromOffset(x,y); l.Size=UDim2.fromOffset(w,h); l.BackgroundColor3=Color3.fromRGB(24,39,56); l.Text=t; l.TextColor3=Color3.fromRGB(221,240,248); l.Font=Enum.Font.Gotham; l.TextSize=12; l.TextWrapped=true; l.Parent=frame; return l
 end
-label('KIMS TECH | MASTER CATALOG V8',8,4,278,22)
-local status=label('Ready | local read-only diagnostic',8,29,308,42)
-local icon=Instance.new('ImageLabel'); icon.Position=UDim2.fromOffset(8,112); icon.Size=UDim2.fromOffset(90,90); icon.BackgroundColor3=Color3.fromRGB(24,39,56); icon.ScaleType=Enum.ScaleType.Fit; icon.Parent=frame
-local preview=label('Icon preview after SCAN',106,112,210,63)
-local function btn(t,x,y,w,fn)
-    local b=Instance.new('TextButton'); b.Position=UDim2.fromOffset(x,y); b.Size=UDim2.fromOffset(w,29); b.BackgroundColor3=Color3.fromRGB(24,80,100); b.TextColor3=Color3.fromRGB(240,250,255); b.Text=t; b.Font=Enum.Font.GothamBold; b.TextSize=11; b.Parent=frame; b.Activated:Connect(fn); return b
+text('TextLabel','KIMS TECH | LIVE SYNC V9',8,6,304,24)
+text('TextLabel',player.Name..' | ID '..tostring(player.UserId),8,32,304,24)
+local keybox=text('TextBox','',8,60,304,30); keybox.PlaceholderText='Paste private account key'; keybox.ClearTextOnFocus=false; keybox.TextWrapped=false
+local status=text('TextLabel','Ready. START sends owned catalog to stats.kims.asia every 30s.',8,94,304,62)
+local start=text('TextButton','START',8,163,96,30); local stop=text('TextButton','STOP',112,163,96,30); local close=text('TextButton','CLOSE',216,163,96,30)
+local running,busy=false,false
+local function transport(body,key)
+ -- A permitted environment must supply an HTTPS POST transport. No workaround or credential forwarding.
+ local fn=type(request)=='function' and request or nil
+ if not fn then return nil,'HTTPS POST transport unavailable' end
+ local ok,res=pcall(fn,{Url=endpoint,Method='POST',Headers={['Content-Type']='application/json',['X-KIMS-Key']=key},Body=body})
+ if not ok or type(res)~='table' then return nil,'Network request failed' end
+ local code=tonumber(res.StatusCode or res.Status); if code~=200 then return code,'Server rejected: HTTP '..tostring(code or '?') end
+ local j,data=pcall(function() return HS:JSONDecode(res.Body) end); if not j or type(data)~='table' or data.ok~=true then return nil,'Invalid server response' end
+ return 200,'Synced | '..tostring(data.groups or '?')..' groups | '..tostring(data.received_at_utc or '')
 end
-local busy,latest,report,images,index=false,nil,'',{},0
-local function nextIcon()
-    if #images==0 then preview.Text='No icon candidates'; return end
-    index=index%#images+1; local g=images[index]; icon.Image=g.icon
-    preview.Text=g.name..' | ID '..g.id..' | '..index..'/'..#images..'\n'..g.icon
-end
-local function copyText(v)
-    if busy or not latest then status.Text='SCAN first'; return end
-    local funcs={}; if type(setclipboard)=='function' then funcs[#funcs+1]=setclipboard end; if type(toclipboard)=='function' then funcs[#funcs+1]=toclipboard end
-    if type(clipboard)=='table' and type(clipboard.set)=='function' then funcs[#funcs+1]=clipboard.set end
-    for _,f in ipairs(funcs) do local ok,res=pcall(f,v); if ok and res~=false then status.Text='Copied | '..#v..' bytes'; return end end
-    status.Text='Clipboard unavailable'
-end
-btn('X',294,4,22,function() gui:Destroy() end)
-btn('SCAN',8,76,66,function()
-    if busy then return end; busy=true; latest=nil; report=''; images={}; index=0; icon.Image=''; preview.Text='Scanning...'; status.Text='Reading owned catalog...'
-    task.spawn(function()
-        local ok,res=pcall(scan)
-        if not gui.Parent then return end
-        if not ok then status.Text='ERROR: '..tostring(res):sub(1,180); busy=false; return end
-        local j,v=pcall(function() return HS:JSONEncode(res) end)
-        if not j then status.Text='JSON encoding failed'; busy=false; return end
-        latest=v; local c=res.coverage; local lines={'KIMS DATA ENGINE V8.0 | OWNED CATALOG',res.captured_at_utc,'Account: '..res.account.username,'Records='..c.records..' | Groups='..c.groups..' | Resolved='..c.resolved..' | Icons='..c.icons..' | Unresolved='..c.unresolved,'Resolved records='..c.resolved_records..' | Missing ID='..c.missing_id..' | Complete='..tostring(c.complete)}
-        for _,x in ipairs(res.categories) do lines[#lines+1]=x.category..' | records='..x.records..' | resolved='..x.resolved..'/'..x.groups end
-        lines[#lines+1]='--- TIER UTILITY AUDIT ---'; lines[#lines+1]=HS:JSONEncode(res.tier_audit); lines[#lines+1]='--- EQUIPPED ---'; lines[#lines+1]=HS:JSONEncode(res.equipped); lines[#lines+1]='Enchant IDs: '..table.concat(res.enchant_ids,', ')
-        for _,g in ipairs(res.catalog) do if g.icon and type(g.icon)=='string' and g.icon:match('^rbxassetid://%d+$') and g.type_raw=='Fish' then images[#images+1]=g end end
-        report=table.concat(lines,'\n'); status.Text='Groups '..c.resolved..'/'..c.groups..' | Icons '..c.icons..' | Ready'; busy=false; nextIcon()
-    end)
+start.Activated:Connect(function()
+ if running or busy then return end
+ local key=keybox.Text:gsub('%s',''); if #key~=70 or not key:match('^kims9_[a-f0-9]+$') then status.Text='Invalid key format';return end
+ if type(request)~='function' then status.Text='HTTPS POST unavailable in this environment';return end
+ keybox.Text='';running=true;busy=true
+ task.spawn(function()
+  while running and gui.Parent do
+   status.Text='Reading owned inventory...'; local ok,d=pcall(scan)
+   if not running or not gui.Parent then break end
+   if ok and d.coverage.complete then
+    local j,body=pcall(function()return HS:JSONEncode(d) end)
+    if j and #body<=2000000 then
+     local code,msg=transport(body,key); if not running or not gui.Parent then break end
+     status.Text=msg; if code==401 or code==403 or code==409 then running=false; break end
+    else status.Text='Snapshot exceeds limit or encoding failed' end
+   else status.Text='Scan unavailable or incomplete; will retry' end
+   for i=1,30 do if not running or not gui.Parent then break end; task.wait(1) end
+  end
+  key=nil;running=false;busy=false
+ end)
 end)
-btn('COPY REPORT',80,76,112,function() copyText(report) end)
-btn('COPY JSON',198,76,118,function() copyText(latest) end)
-btn('NEXT ICON',106,179,102,nextIcon)
-btn('CHECK',214,179,102,function() status.Text='Icon IsLoaded: '..tostring(icon.IsLoaded)..' | visually confirm artwork' end)
+stop.Activated:Connect(function() running=false;keybox.Text='';status.Text='Stopped. Enter key to restart.' end)
+close.Activated:Connect(function() running=false;keybox.Text='';gui:Destroy() end)
