@@ -1,4 +1,4 @@
--- KIMS DATA SCANNER V2.0 | read-only diagnostic, authorized client data only.
+-- KIMS DATA SCANNER V2.1 | read-only diagnostic, authorized client data only.
 -- No network requests, remote calls, game-state changes, or external dependencies.
 -- Run after the account data is loaded. Separate from KIMS LIVE TEST V1.1.0.
 local Players = game:GetService("Players")
@@ -80,12 +80,12 @@ end
 local previous
 local function scan()
     local root, src=source()
-    if not root then return "KIMS DATA SCANNER V2.0\nERROR: "..src,nil end
+    if not root then return "KIMS DATA SCANNER V2.1\nERROR: "..src,nil end
     local lines, truncated={},false
     local function emit(s)
         if #lines<MAX_LINES then lines[#lines+1]=s else truncated=true end
     end
-    emit("KIMS DATA SCANNER V2.0 | INVENTORY AUDIT")
+    emit("KIMS DATA SCANNER V2.1 | INVENTORY AUDIT")
     emit("Account: "..player.Name.." | UserId: "..player.UserId)
     emit("Time UTC: "..os.date("!%Y-%m-%d %H:%M:%S"))
     emit("Source: "..src)
@@ -199,7 +199,7 @@ end
 local gui=Instance.new("ScreenGui"); gui.Name="KIMS_DATA_SCANNER_V2"; gui.ResetOnSpawn=false; gui.DisplayOrder=150; gui.Parent=parent
 local frame=Instance.new("Frame"); frame.Size=UDim2.fromScale(.92,.84); frame.Position=UDim2.fromScale(.04,.08); frame.BackgroundColor3=Color3.fromRGB(16,22,32); frame.Parent=gui
 local corner=Instance.new("UICorner"); corner.CornerRadius=UDim.new(0,12); corner.Parent=frame
-local heading=Instance.new("TextLabel"); heading.Size=UDim2.new(1,-24,0,38); heading.Position=UDim2.fromOffset(12,4); heading.BackgroundTransparency=1; heading.Text="KIMS TECH  |  DATA SCANNER V2.0"; heading.TextColor3=Color3.fromRGB(240,244,250); heading.Font=Enum.Font.GothamBold; heading.TextSize=17; heading.TextXAlignment=Enum.TextXAlignment.Left; heading.Parent=frame
+local heading=Instance.new("TextLabel"); heading.Size=UDim2.new(1,-24,0,38); heading.Position=UDim2.fromOffset(12,4); heading.BackgroundTransparency=1; heading.Text="KIMS TECH  |  DATA SCANNER V2.1"; heading.TextColor3=Color3.fromRGB(240,244,250); heading.Font=Enum.Font.GothamBold; heading.TextSize=17; heading.TextXAlignment=Enum.TextXAlignment.Left; heading.Parent=frame
 local status=Instance.new("TextLabel"); status.Size=UDim2.new(1,-24,0,24); status.Position=UDim2.fromOffset(12,40); status.BackgroundTransparency=1; status.Text="READ ONLY • Inventory schema & snapshot audit"; status.TextColor3=Color3.fromRGB(116,210,190); status.TextSize=12; status.TextXAlignment=Enum.TextXAlignment.Left; status.Parent=frame
 local scroll=Instance.new("ScrollingFrame"); scroll.Position=UDim2.fromOffset(12,70); scroll.Size=UDim2.new(1,-24,1,-124); scroll.CanvasSize=UDim2.new(); scroll.AutomaticCanvasSize=Enum.AutomaticSize.Y; scroll.ScrollBarThickness=6; scroll.BackgroundColor3=Color3.fromRGB(9,14,23); scroll.Parent=frame
 local report=Instance.new("TextBox"); report.Size=UDim2.new(1,-12,0,0); report.AutomaticSize=Enum.AutomaticSize.Y; report.Position=UDim2.fromOffset(6,6); report.BackgroundTransparency=1; report.TextColor3=Color3.fromRGB(220,231,242); report.Font=Enum.Font.Code; report.TextSize=13; report.TextXAlignment=Enum.TextXAlignment.Left; report.TextYAlignment=Enum.TextYAlignment.Top; report.TextWrapped=true; report.MultiLine=true; report.ClearTextOnFocus=false; report.TextEditable=false; report.Text="Ready"; report.Parent=scroll
@@ -223,10 +223,43 @@ local function button(text,x,w,callback)
 end
 button("SCAN / DIFF",0,.34,function() refresh(false) end)
 button("RESET BASELINE",.34,.34,function() refresh(true) end)
-button("SELECT REPORT",.68,.22,function()
-    -- Standard text selection; manual copying where supported by platform.
-    report:CaptureFocus(); report.CursorPosition=#report.Text+1; report.SelectionStart=1
-    status.Text="Report selected • copy manually (Ctrl+C on PC)"
-end)
+local copyButton
+local function copyReport()
+    if busy then status.Text="Scan masih berjalan • coba lagi"; return end
+    local contents=report.Text
+    if contents=="" or contents=="Ready" then
+        status.Text="Belum ada laporan • tekan SCAN / DIFF"; return
+    end
+    local candidates, seen={},{}
+    local function add(fn)
+        if type(fn)=="function" and not seen[fn] then
+            seen[fn]=true; candidates[#candidates+1]=fn
+        end
+    end
+    add(setclipboard)
+    add(toclipboard)
+    if type(getgenv)=="function" then
+        local ok, env=pcall(getgenv)
+        if ok and type(env)=="table" then
+            add(env.setclipboard); add(env.toclipboard)
+        end
+    end
+    if type(clipboard)=="table" then add(clipboard.set) end
+    for _, fn in ipairs(candidates) do
+        local ok, result=pcall(fn, contents)
+        if ok and result~=false then
+            copyButton.Text="COPIED!"
+            status.Text="Copy dikirim • langsung paste laporan"
+            task.delay(2,function()
+                if copyButton and copyButton.Parent then copyButton.Text="COPY REPORT" end
+            end)
+            return
+        end
+    end
+    copyButton.Text="COPY REPORT"
+    status.Text="Clipboard tidak tersedia / gagal pada executor ini"
+end
+copyButton=button("COPY REPORT",.68,.22,copyReport)
+copyButton.BackgroundColor3=Color3.fromRGB(16,110,96)
 button("X",.9,.1,function() gui:Destroy() end)
 refresh(true)
