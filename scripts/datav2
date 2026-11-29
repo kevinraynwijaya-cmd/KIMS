@@ -1,4 +1,4 @@
--- KIMS DATA SCANNER V2.1 | read-only diagnostic, authorized client data only.
+-- KIMS DATA ENGINE V3.0 | read-only diagnostic, authorized client data only.
 -- No network requests, remote calls, game-state changes, or external dependencies.
 -- Run after the account data is loaded. Separate from KIMS LIVE TEST V1.1.0.
 local Players = game:GetService("Players")
@@ -10,8 +10,6 @@ if not parent then error("KIMS: PlayerGui unavailable") end
 local old = parent:FindFirstChild("KIMS_DATA_SCANNER_V2")
 if old then old:Destroy() end
 
-local MAX_NODES, MAX_DEPTH, MAX_LINES = 100000, 10, 1400
-local MAX_SAMPLES = 3
 local PRIVATE = {token=true, password=true, cookie=true, secretkey=true, apikey=true,
     authorization=true, credential=true, sessiontoken=true, email=true, phone=true, address=true}
 local function private(k)
@@ -57,150 +55,163 @@ local function source()
     if fallback and type(v)=="table" then return v,module:GetFullName().." / Data.Data" end
     return nil,"Root Data tidak terbaca"
 end
-local FIELDS = {name=true, id=true, itemid=true, fishid=true, uuid=true, uniqueid=true,
-    weight=true, rarity=true, tier=true, tiername=true, variant=true, variantid=true,
-    mutation=true, mutationid=true, amount=true, quantity=true, count=true, type=true,
-    favorited=true, favorite=true, locked=true, enchant=true, enchantid=true,
-    obtained=true, timestamp=true, caughtat=true, createdat=true, level=true}
-local IDFIELDS = {uuid=true,uniqueid=true}
-local function norm(k) return tostring(k):lower():gsub("[^%w]","") end
-local function signature(t)
-    local out={}
-    for _,k in ipairs(keys(t)) do
-        if FIELDS[norm(k)] and scalar(t[k]) then out[#out+1]=tostring(k).."="..clean(t[k],100) end
-    end
-    return table.concat(out," | ")
+-- V3: read-only decoder. No arbitrary module execution or external requests.
+-- Name/rarity/variant remain UNKNOWN unless explicitly present in a record.
+local MAX_RECORDS, MAX_REPORT = 20000, 1100
+local function first(t, list)
+    if type(t)~="table" then return nil end
+    for _,k in ipairs(list) do local v=rawget(t,k); if scalar(v) and v~="" then return v end end
 end
-local function identity(t)
-    for _,k in ipairs(keys(t)) do
-        local v=t[k]
-        if IDFIELDS[norm(k)] and type(v)=="string" and #v>0 then return v end
+local function repr(v)
+    if scalar(v) then return clean(v,100) end
+    if type(v)~="table" then return "?" end
+    local a={}; for _,k in ipairs(keys(v)) do
+        if #a>=8 then a[#a+1]="..."; break end
+        if scalar(v[k]) then a[#a+1]=clean(k,32)..":"..clean(v[k],40)
+        elseif type(v[k])=="table" then a[#a+1]=clean(k,32)..":<table>" end
     end
+    return "{"..table.concat(a,",").."}"
+end
+local function lookup(r,m,list)
+    local a,b=first(r,list),first(m,list)
+    if a~=nil then return a end
+    return b
+end
+local function record(r)
+    local m=type(r.Metadata)=="table" and r.Metadata or {}
+    local id=first(r,{"Id","ID","ItemId","FishId"})
+    local variant=r.VariantId or m.VariantId or r.Variant or m.Variant or r.MutationId or m.MutationId
+    return {id=id,uuid=first(r,{"UUID","UniqueId"}),name=lookup(r,m,{"Name","DisplayName","ItemName","FishName"}),
+        rarity=lookup(r,m,{"Rarity","Tier","TierName"}), variant=variant,
+        weight=lookup(r,m,{"Weight","weight"}),qty=first(r,{"Quantity","Amount"}),
+        enchant=lookup(r,m,{"EnchantId","Enchant"}),fav=first(r,{"Favorited","Favorite"}),
+        metadata=m}
+end
+local function describe(r)
+    return "Id="..repr(r.id).." | Name="..repr(r.name).." | Rarity="..repr(r.rarity).." | Variant="..repr(r.variant).." | Weight="..repr(r.weight).." | Quantity="..repr(r.qty).." | Enchant="..repr(r.enchant)
 end
 local previous
 local function scan()
-    local root, src=source()
-    if not root then return "KIMS DATA SCANNER V2.1\nERROR: "..src,nil end
-    local lines, truncated={},false
-    local function emit(s)
-        if #lines<MAX_LINES then lines[#lines+1]=s else truncated=true end
-    end
-    emit("KIMS DATA SCANNER V2.1 | INVENTORY AUDIT")
-    emit("Account: "..player.Name.." | UserId: "..player.UserId)
-    emit("Time UTC: "..os.date("!%Y-%m-%d %H:%M:%S"))
-    emit("Source: "..src)
-    emit("Scope: local replicated data only | READ ONLY")
-    emit("--- ROOT SCHEMA ---")
-    for _,k in ipairs(keys(root)) do
-        local v=root[k]
-        emit(pathjoin("Data",k).." : "..type(v)..(scalar(v) and " = "..clean(v,120) or ""))
-    end
-    local snap={cats={},ids={},duplicate=0,complete=true,nodes=0,mastery={},stats={}}
-    for _,k in ipairs(keys(root)) do if scalar(root[k]) then snap.stats[tostring(k)]=root[k] end end
-    local inv=root.Inventory
-    local visited={}
-    if type(inv)=="table" then
-        emit("--- INVENTORY CATEGORIES ---")
-        for _,cat in ipairs(keys(inv)) do
-            local catPath=pathjoin("Data.Inventory",cat)
-            local val=inv[cat]
-            local info={direct=0,tables=0,records=0,uuid=0,fields={},samples={},limited=false}
-            snap.cats[catPath]=info
-            if type(val)=="table" then
-                info.direct=#keys(val)
-                local function walk(t,p,depth)
-                    if visited[t] then return end
-                    if depth>MAX_DEPTH or snap.nodes>=MAX_NODES then info.limited=true; snap.complete=false; return end
-                    visited[t]=true
-                    snap.nodes=snap.nodes+1
-                    info.tables=info.tables+1
-                    local sig=signature(t)
-                    if sig~="" then
-                        info.records=info.records+1
-                        if #info.samples<MAX_SAMPLES then info.samples[#info.samples+1]=p.." => "..sig end
-                    end
-                    local id=identity(t)
-                    if id then
-                        info.uuid=info.uuid+1
-                        if snap.ids[id] then snap.duplicate=snap.duplicate+1
-                        else snap.ids[id]={path=p,category=catPath,signature=sig} end
-                    end
-                    for _,k in ipairs(keys(t)) do
-                        local v=t[k]
-                        if FIELDS[norm(k)] then
-                            local f=tostring(k)..":"..type(v)
-                            info.fields[f]=(info.fields[f] or 0)+1
-                        end
-                        if type(v)=="table" then walk(v,pathjoin(p,k),depth+1) end
-                    end
-                end
-                walk(val,catPath,0)
-            else
-                emit(catPath.." : "..type(val)..(scalar(val) and " = "..clean(val) or ""))
-            end
-            emit(catPath.." | direct="..info.direct.." | tables="..info.tables.." | candidates="..info.records.." | UUID records="..info.uuid..(info.limited and " | LIMIT" or ""))
-            local f={}; for _,k in ipairs(keys(info.fields)) do f[#f+1]=k.."="..info.fields[k] end
-            if #f>0 then emit("  Fields: "..table.concat(f,", ")) end
-            for _,sample in ipairs(info.samples) do emit("  Sample: "..sample) end
-        end
-    else
-        snap.complete=false
-        emit("Inventory belum tersedia / bukan table")
-    end
-    emit("--- MASTERY (NOT INVENTORY) ---")
+    local root,src=source()
+    if not root then return "KIMS DATA ENGINE V3.0\nERROR: "..src,nil end
+    local lines,omitted={},0
+    local function emit(s) if #lines<MAX_REPORT then lines[#lines+1]=s else omitted=omitted+1 end end
+    local snap={ids={},mastery={},complete=true,duplicates=0,records=0}
+    emit("KIMS DATA ENGINE V3.0 | ITEM DECODER AUDIT")
+    emit("Account: "..player.Name.." | UTC: "..os.date("!%Y-%m-%d %H:%M:%S"))
+    emit("Source: "..src.." | READ ONLY | ? = not supplied")
+    emit("Coins="..repr(root.Coins).." | Level="..repr(root.Level).." | XP="..repr(root.XP).." | RAP="..repr(root.RAP))
+    local masteryLinks={}
     if type(root.CaughtFishMastery)=="table" then
-        local n=0
-        for _,k in ipairs(keys(root.CaughtFishMastery)) do
-            local r=root.CaughtFishMastery[k]
-            if type(r)=="table" and type(r.Count)=="number" then snap.mastery[tostring(k)]=r.Count; n=n+1 end
+        for k,r in pairs(root.CaughtFishMastery) do
+            if type(k)=="string" and type(r)=="table" and type(r.Count)=="number" then
+                snap.mastery[k]=r.Count
+                local id=first(r,{"Id","ID","ItemId","FishId"})
+                if id~=nil then
+                    local key=type(id)..":"..tostring(id)
+                    masteryLinks[key]=masteryLinks[key] or {}
+                    masteryLinks[key][#masteryLinks[key]+1]=k
+                end
+            end
         end
-        emit("Mastery records with numeric Count: "..n)
-    else emit("CaughtFishMastery not available") end
-    emit("--- COVERAGE ---")
-    local idCount=0; for _ in pairs(snap.ids) do idCount=idCount+1 end
-    emit("Tables scanned: "..snap.nodes.." | distinct explicit UUID/UniqueId: "..idCount.." | repeated IDs: "..snap.duplicate)
-    emit("Traversal: "..(snap.complete and "completed within configured limits" or "PARTIAL / unavailable"))
-    emit("Candidates and direct entries are NOT validated quantities or fish counts.")
+    end
+    local cats={}; local equipped={}; local named,rare,variantCount,unique=0,0,0,0
+    if type(root.Inventory)~="table" then snap.complete=false; emit("Inventory unavailable")
+    else
+        for _,cat in ipairs(keys(root.Inventory)) do
+            local collection=root.Inventory[cat]
+            if type(cat)=="string" and type(collection)=="table" then
+                local c={count=0,groups={},missing=0,weighted=0,variants=0,metaFields={},samples={}}; cats[cat]=c
+                for _,k in ipairs(keys(collection)) do
+                    local raw=collection[k]
+                    if type(raw)=="table" then
+                        if snap.records>=MAX_RECORDS then snap.complete=false; break end
+                        local r=record(raw); snap.records=snap.records+1; c.count=c.count+1
+                        if r.name~=nil then named=named+1 end
+                        if r.rarity~=nil then rare=rare+1 end
+                        if r.variant~=nil then variantCount=variantCount+1; c.variants=c.variants+1 end
+                        if type(r.weight)=="number" then c.weighted=c.weighted+1 end
+                        for _,mk in ipairs(keys(r.metadata)) do local f=tostring(mk)..":"..type(r.metadata[mk]); c.metaFields[f]=(c.metaFields[f] or 0)+1 end
+                        if r.uuid and type(r.uuid)=="string" then
+                            if snap.ids[r.uuid] then snap.duplicates=snap.duplicates+1; snap.complete=false
+                            else snap.ids[r.uuid]={cat=cat,id=r.id,desc=describe(r)} end
+                            if r.uuid==root.EquippedId or r.uuid==root.EquippedBaitUUID or r.uuid==root.EquippedPetUUID or r.uuid==root.EquippedSkinUUID then equipped[#equipped+1]=cat.." | "..describe(r) end
+                        else c.missing=c.missing+1; snap.complete=false end
+                        local gid=r.id~=nil and (type(r.id)..":"..tostring(r.id)) or "unknown"
+                        local g=c.groups[gid]
+                        if not g then g={id=r.id,n=0,qty=0,qtyFields=0,names={},rarities={},variants={},sample=describe(r)}; c.groups[gid]=g; unique=unique+1 end
+                        g.n=g.n+1
+                        if type(r.qty)=="number" then g.qty=g.qty+r.qty; g.qtyFields=g.qtyFields+1 end
+                        if r.name~=nil then g.names[repr(r.name)]=true end
+                        if r.rarity~=nil then g.rarities[repr(r.rarity)]=true end
+                        if r.variant~=nil then g.variants[repr(r.variant)]=true end
+                        if #c.samples<3 and (r.weight~=nil or r.variant~=nil or r.enchant~=nil) then c.samples[#c.samples+1]=describe(r) end
+                    else snap.complete=false end
+                end
+            else snap.complete=false end
+        end
+    end
+    emit("--- SUMMARY ---")
+    emit("Direct records="..snap.records.." | Category/Id groups="..unique.." | Duplicates="..snap.duplicates)
+    emit("Records with explicit Name="..named.." | Rarity="..rare.." | Variant="..variantCount)
+    emit("Complete direct UUID coverage="..tostring(snap.complete).." | Direct records are NOT verified fish counts")
+    emit("--- EQUIPPED UUID MATCHES ---")
+    for _,v in ipairs(equipped) do emit(v) end
+    if #equipped==0 then emit("No explicit equipped UUID match") end
+    emit("--- LIVE DIFF ---")
     if previous then
-        emit("--- DIFF VS PREVIOUS SNAPSHOT ---")
-        for _,k in ipairs(keys(snap.cats)) do
-            local a,b=previous.cats[k],snap.cats[k]
-            if not a then emit("NEW CATEGORY: "..k)
-            elseif a.direct~=b.direct or a.uuid~=b.uuid then emit(k.." direct "..a.direct.." -> "..b.direct.." | UUID records "..a.uuid.." -> "..b.uuid) end
-        end
-        for _,k in ipairs(keys(previous.cats)) do if not snap.cats[k] then emit("CATEGORY NOT VISIBLE: "..k) end end
-        if previous.complete and snap.complete then
-            local added,removed,changed=0,0,0
-            for id,r in pairs(snap.ids) do
-                local before=previous.ids[id]
-                if not before then added=added+1; if added<=15 then emit("UUID NEW: "..r.path.." => "..r.signature) end
-                elseif before.signature~=r.signature or before.category~=r.category then changed=changed+1 end
+        local added,removed,changes={},0,{}
+        for id,r in pairs(snap.ids) do if not previous.ids[id] then added[#added+1]=r end end
+        for id in pairs(previous.ids) do if not snap.ids[id] then removed=removed+1 end end
+        for k,v in pairs(snap.mastery) do if previous.mastery[k]~=nil and v~=previous.mastery[k] then changes[#changes+1]={name=k,delta=v-previous.mastery[k]} end end
+        emit("New UUID="..#added.." | Missing UUID="..removed.." | Mastery changes="..#changes)
+        for i,r in ipairs(added) do if i<=20 then emit("NEW: "..r.cat.." | "..r.desc) end end
+        for i,r in ipairs(changes) do if i<=20 then emit("MASTERY: "..r.name.." | delta="..r.delta) end end
+        if previous.complete and snap.complete and #added==1 and removed==0 and #changes==1 and changes[1].delta==1 and added[1].cat=="Items" and added[1].id~=nil then
+            emit("CANDIDATE MATCH ONLY: Items Id="..repr(added[1].id).." -> "..changes[1].name.." | repeat independently to validate")
+        else emit("No unambiguous 1-to-1 candidate this interval; do not pair lists by order") end
+    else emit("Baseline created; scan after ONE catch for candidate matching") end
+    emit("--- MASTERY EXPLICIT ID CANDIDATES ---")
+    local links=keys(masteryLinks); emit("Distinct explicit mastery IDs="..#links)
+    for i,k in ipairs(links) do if i<=30 then emit(k.." -> "..table.concat(masteryLinks[k]," / ").." | candidate; namespace not verified") end end
+    emit("--- CATEGORY SCHEMA ---")
+    for _,cat in ipairs(keys(cats)) do
+        local c=cats[cat]; emit(cat.." | records="..c.count.." | ID groups="..#keys(c.groups).." | weighted="..c.weighted.." | variant="..c.variants.." | missing UUID="..c.missing)
+        local mf={}; for _,k in ipairs(keys(c.metaFields)) do mf[#mf+1]=k.."="..c.metaFields[k] end
+        if #mf>0 then emit("Metadata: "..table.concat(mf,", ")) end
+        for _,s in ipairs(c.samples) do emit("Sample: "..s) end
+    end
+    emit("--- CATALOG MODULE NAME CANDIDATES (NOT EXECUTED) ---")
+    local ok,desc=pcall(function() return RS:GetDescendants() end)
+    local candidates={}
+    if ok then for _,obj in ipairs(desc) do
+        if obj:IsA("ModuleScript") then local n=obj.Name:lower()
+            if n:find("item",1,true) or n:find("fish",1,true) or n:find("rarity",1,true) or n:find("variant",1,true) or n:find("enchant",1,true) or n:find("mutation",1,true) or n:find("catalog",1,true) then
+                candidates[#candidates+1]=obj:GetFullName()
             end
-            for id,r in pairs(previous.ids) do if not snap.ids[id] then removed=removed+1; if removed<=15 then emit("UUID NOT VISIBLE: "..r.path.." => "..r.signature) end end end
-            emit("UUID diff: added="..added.." | not visible="..removed.." | changed="..changed)
-        else emit("UUID diff skipped: incomplete inventory snapshot") end
-        local changes=0
-        for _,k in ipairs(keys(snap.mastery)) do
-            local before=previous.mastery[k]
-            if type(before)=="number" and before~=snap.mastery[k] then
-                changes=changes+1
-                if changes<=25 then emit("MASTERY: "..k.." | "..before.." -> "..snap.mastery[k]) end
-            end
         end
-        emit("Mastery Count changes: "..changes)
-        for _,k in ipairs(keys(snap.stats)) do
-            if previous.stats[k]~=nil and previous.stats[k]~=snap.stats[k] then emit("ROOT CHANGE: "..k.." | "..clean(previous.stats[k]).." -> "..clean(snap.stats[k])) end
+    end end
+    table.sort(candidates); emit("Candidate module names="..#candidates.." | names only, not catalog contents")
+    for i,p in ipairs(candidates) do if i<=45 then emit(p) end end
+    emit("--- ID GROUPS (CATEGORY-SPECIFIC) ---")
+    local groupLines=0
+    for _,cat in ipairs(keys(cats)) do
+        for _,k in ipairs(keys(cats[cat].groups)) do
+            local g=cats[cat].groups[k]
+            local function join(t) local a=keys(t); return #a>0 and table.concat(a," / ") or "?" end
+            groupLines=groupLines+1
+            emit(cat.." | Id="..repr(g.id).." | records="..g.n.." | explicit qty sum="..g.qty.." ("..g.qtyFields.." records) | Name="..join(g.names).." | Rarity="..join(g.rarities).." | Variants="..join(g.variants))
         end
-    else emit("Baseline created; scan again after a controlled change.") end
-    if truncated then lines[#lines+1]="REPORT LIMIT REACHED: additional output omitted." end
+    end
+    if omitted>0 then lines[#lines+1]="REPORT LIMIT: "..omitted.." lines omitted" end
     return table.concat(lines,"\n"),snap
 end
 
 local gui=Instance.new("ScreenGui"); gui.Name="KIMS_DATA_SCANNER_V2"; gui.ResetOnSpawn=false; gui.DisplayOrder=150; gui.Parent=parent
 local frame=Instance.new("Frame"); frame.Size=UDim2.fromScale(.92,.84); frame.Position=UDim2.fromScale(.04,.08); frame.BackgroundColor3=Color3.fromRGB(16,22,32); frame.Parent=gui
 local corner=Instance.new("UICorner"); corner.CornerRadius=UDim.new(0,12); corner.Parent=frame
-local heading=Instance.new("TextLabel"); heading.Size=UDim2.new(1,-24,0,38); heading.Position=UDim2.fromOffset(12,4); heading.BackgroundTransparency=1; heading.Text="KIMS TECH  |  DATA SCANNER V2.1"; heading.TextColor3=Color3.fromRGB(240,244,250); heading.Font=Enum.Font.GothamBold; heading.TextSize=17; heading.TextXAlignment=Enum.TextXAlignment.Left; heading.Parent=frame
-local status=Instance.new("TextLabel"); status.Size=UDim2.new(1,-24,0,24); status.Position=UDim2.fromOffset(12,40); status.BackgroundTransparency=1; status.Text="READ ONLY • Inventory schema & snapshot audit"; status.TextColor3=Color3.fromRGB(116,210,190); status.TextSize=12; status.TextXAlignment=Enum.TextXAlignment.Left; status.Parent=frame
+local heading=Instance.new("TextLabel"); heading.Size=UDim2.new(1,-24,0,38); heading.Position=UDim2.fromOffset(12,4); heading.BackgroundTransparency=1; heading.Text="KIMS TECH  |  DATA ENGINE V3.0"; heading.TextColor3=Color3.fromRGB(240,244,250); heading.Font=Enum.Font.GothamBold; heading.TextSize=17; heading.TextXAlignment=Enum.TextXAlignment.Left; heading.Parent=frame
+local status=Instance.new("TextLabel"); status.Size=UDim2.new(1,-24,0,24); status.Position=UDim2.fromOffset(12,40); status.BackgroundTransparency=1; status.Text="READ ONLY • Item decoder & catalog audit"; status.TextColor3=Color3.fromRGB(116,210,190); status.TextSize=12; status.TextXAlignment=Enum.TextXAlignment.Left; status.Parent=frame
 local scroll=Instance.new("ScrollingFrame"); scroll.Position=UDim2.fromOffset(12,70); scroll.Size=UDim2.new(1,-24,1,-124); scroll.CanvasSize=UDim2.new(); scroll.AutomaticCanvasSize=Enum.AutomaticSize.Y; scroll.ScrollBarThickness=6; scroll.BackgroundColor3=Color3.fromRGB(9,14,23); scroll.Parent=frame
 local report=Instance.new("TextBox"); report.Size=UDim2.new(1,-12,0,0); report.AutomaticSize=Enum.AutomaticSize.Y; report.Position=UDim2.fromOffset(6,6); report.BackgroundTransparency=1; report.TextColor3=Color3.fromRGB(220,231,242); report.Font=Enum.Font.Code; report.TextSize=13; report.TextXAlignment=Enum.TextXAlignment.Left; report.TextYAlignment=Enum.TextYAlignment.Top; report.TextWrapped=true; report.MultiLine=true; report.ClearTextOnFocus=false; report.TextEditable=false; report.Text="Ready"; report.Parent=scroll
 local busy=false
@@ -213,7 +224,7 @@ local function refresh(reset)
         if not gui.Parent then return end
         report.Text=ok and txt or ("ERROR: "..clean(txt,250))
         if ok and snap then previous=snap end
-        status.Text=ok and snap and "Snapshot complete • see coverage in report" or "Scan failed • see report"
+        status.Text=ok and snap and "Scan finished • see coverage in report" or "Scan failed • see report"
         scroll.CanvasPosition=Vector2.new(0,0)
         busy=false
     end)
