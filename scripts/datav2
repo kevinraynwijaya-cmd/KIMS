@@ -1,130 +1,169 @@
--- KIMS INVENTORY SCANNER V1 | authorized client/developer diagnostic only
--- Read only; no remote calls, network, inventory writes, or V13 changes.
+-- KIMS INVENTORY SCANNER V2 | authorized client/developer diagnostic only
+-- Read-only local report. No remote calls, HTTP, inventory writes or V13 changes.
 local RS=game:GetService('ReplicatedStorage')
-local player=game:GetService('Players').LocalPlayer
-assert(player,'Run in an authorized client environment')
-local pg=player:WaitForChild('PlayerGui',10)
-assert(pg,'PlayerGui unavailable')
-local NAME='KIMS_INVENTORY_SCANNER_V1'
-local old=pg:FindFirstChild(NAME); if old then old:Destroy() end
+local player=assert(game:GetService('Players').LocalPlayer,'Authorized client required')
+local pg=assert(player:WaitForChild('PlayerGui',10),'PlayerGui unavailable')
 local targets={'Baits','Items','Charms','Abilities','Pets','Halos','Lanterns','Emotes'}
+local methods={Baits='GetBaitData',Items='GetItemData',Charms='GetCharmData',Abilities='GetAbilityData',Pets='GetPetData',Halos='GetHaloData',Lanterns='GetLanternData',Emotes='GetEmoteData'}
 local aliases={bait='Baits',baits='Baits',item='Items',items='Items',charm='Charms',charms='Charms',ability='Abilities',abilities='Abilities',pet='Pets',pets='Pets',halo='Halos',halos='Halos',lantern='Lanterns',lanterns='Lanterns',lanternskin='Lanterns',lanternskins='Lanterns',emote='Emotes',emotes='Emotes',stylesowned='Halos',ownedstyles='Halos',ownedlanterns='Lanterns',ownedemotes='Emotes',ownedhalos='Halos'}
 local function norm(v) return tostring(v):lower():gsub('[^%w]','') end
-local function cat(v) return aliases[norm(v)] end
-local function clean(v) return tostring(v):gsub('[%c]',' '):sub(1,180) end
-local function scalar(v) return type(v)=='string' or type(v)=='number' or type(v)=='boolean' end
-local function first(t,ks)
+local function clean(v,n) return tostring(v):gsub('[%c]',' '):sub(1,n or 100) end
+local function field(t,keys)
  if type(t)~='table' then return nil end
- for _,k in ipairs(ks) do local v=rawget(t,k); if scalar(v) then return v end end
+ for _,k in ipairs(keys) do local v=rawget(t,k); if type(v)=='string' or type(v)=='number' or type(v)=='boolean' then return v,k end end
 end
-local function idof(t) return first(t,{'Id','ID','ItemId'}) end
-local function sorted(t) local ks={} for k in pairs(t) do if type(k)=='string' or type(k)=='number' then ks[#ks+1]=k end end; table.sort(ks,function(a,b) return tostring(a)<tostring(b) end); return ks end
-local fields={id=true,itemid=true,name=true,displayname=true,type=true,category=true,icon=true,image=true,texture=true,thumbnail=true,assetid=true,description=true,tier=true,rarity=true,quantity=true,amount=true,count=true,luck=true,speed=true,weight=true,bonussize=true,mutationchance=true,shinychance=true,effect=true,duration=true,activeduration=true,usesuntilactivation=true,equipped=true}
-local function summary(t)
- if type(t)~='table' then return '(not a table)' end
- local lines={}
- for _,k in ipairs(sorted(t)) do local v=rawget(t,k); if fields[norm(k)] and scalar(v) then lines[#lines+1]=tostring(k)..'='..clean(v) end end
- return #lines>0 and table.concat(lines,' | ') or '(no known scalar fields)'
-end
-local function shape(t)
- if type(t)~='table' then return type(t) end
- local a={} for _,k in ipairs(sorted(t)) do if type(k)=='string' and #a<35 and not k:match('%d%d%d%d%d%d') and not k:match('^[%x%-]+$') then local n=norm(k); if not (n:find('token') or n:find('password') or n:find('key') or n:find('secret') or n:find('email') or n:find('phone') or n:find('uuid')) then a[#a+1]=k..':'..type(rawget(t,k)) end end end
- return table.concat(a,', ')
-end
+local function validId(v) return type(v)=='number' and v>=0 and v<math.huge and v%1==0 end
+local function idof(t) return field(t,{'Id','ID','ItemId'}) end
 local function exact(folder,name)
  local f=RS:FindFirstChild(folder); local m=f and f:FindFirstChild(name)
- assert(m and m:IsA('ModuleScript'),folder..'.'..name..' unavailable'); return require(m)
+ assert(m and m:IsA('ModuleScript'),folder..'.'..name..' unavailable')
+ return require(m)
 end
-local function scanData()
- local out={'KIMS INVENTORY SCANNER V1 | DATA','Scope: selected owned categories; no raw account identifiers or credentials.','Time UTC: '..os.date('!%Y-%m-%dT%H:%M:%SZ')}
- local function add(s) out[#out+1]=s end
- local replion=exact('Packages','Replion'); local d=replion.Client:GetReplion('Data'); assert(d and not d.Destroyed,'Data not ready')
- local root=d:Get(); assert(type(root)=='table' and type(root.Inventory)=='table','Inventory unavailable')
- local ok,util=pcall(exact,'Shared','ItemUtility'); local can=ok and type(util)=='table' and type(util.GetItemData)=='function'
- add('GetItemData available: '..tostring(can))
- if can then local exports={} for _,k in ipairs(sorted(util)) do if type(k)=='string' and (k:match('^Get') or k:match('^Find')) and #exports<40 then exports[#exports+1]=k..':'..type(util[k]) end end; add('Catalog exports (names only): '..table.concat(exports,', ')) end
- local found={}; local cache={}
- local function inspect(label,collection,category)
-  found[category]=true; add('\n=== '..category..' | '..label..' ===')
-  local count,without,skipped,weighted=0,0,0,0; local groups={}; local order={}; local sample=0
-  for _,item in pairs(collection) do
-   count=count+1; if count>20000 then add('LIMIT: first 20000 records only'); break end
-   local id=type(item)=='table' and idof(item) or nil
-   local m=type(item)=='table' and item.Metadata or nil
-   local w=first(m,{'Weight'}) or first(item,{'Weight'})
-   if category=='Items' and type(w)=='number' then
-    weighted=weighted+1 -- likely fish; exclude from this focused sample
-   elseif type(id)=='number' and id==id and id>=0 and id<math.huge and id%1==0 then
-    if not groups[id] then if #order<45 then groups[id]={n=0,item=item}; order[#order+1]=id else skipped=skipped+1 end end
-    if groups[id] then groups[id].n=groups[id].n+1 end
-   else
-    without=without+1
-    if sample<4 then sample=sample+1; if type(item)=='table' then add('NO ID SAMPLE: '..summary(item)..' | fields: '..shape(item)) elseif type(item)=='number' then add('NUMERIC ENTRY (meaning unconfirmed): '..clean(item)) elseif type(item)=='boolean' then add('BOOLEAN ENTRY (meaning unconfirmed)') else add('ENTRY TYPE: '..type(item)) end end
-   end
-   if count%500==0 then task.wait() end
-  end
-  add('Records inspected='..math.min(count,20000)..' | no numeric ID='..without..' | groups sampled='..#order..' | records outside sample='..skipped..' | weighted Items excluded (likely fish)='..weighted)
-  table.sort(order)
-  for i,id in ipairs(order) do
-   local g=groups[id]; local item=g.item; local meta=type(item.Metadata)=='table' and item.Metadata or {}
-   local weight=first(meta,{'Weight'}) or first(item,{'Weight'})
-   -- Items is a mixed category. Exclude known fish definitions to focus non-fish.
-   local result=cache[id]
-   if not result and can then local success,v=pcall(function() return util:GetItemData(id) end); result={ok=success,v=success and v or nil}; cache[id]=result end
-   local v=result and result.v; local def=type(v)=='table' and (type(v.Data)=='table' and v.Data or v) or nil
-   local kind=first(def,{'Type','Category'}); local matched=idof(def)==id
-   if not (category=='Items' and matched and norm(kind)=='fish' and type(weight)=='number') then
-    add('ID '..id..' | records='..g.n..' | owned fields: '..summary(item))
-    if i<=4 then add('  record shape: '..shape(item)..' | metadata: '..summary(meta)) end
-    if def then
-     local match=cat(kind)==category or (category=='Items' and kind~=nil)
-     add('  LOOKUP '..(matched and match and 'TYPE MATCH CANDIDATE' or 'MISMATCH / UNKNOWN')..' | '..summary(def))
-     for _,k in ipairs({'Stats','Modifiers','Effects','Data'}) do local sub=rawget(def,k); if type(sub)=='table' then add('  '..k..': '..summary(sub)) end end
-     if i<=4 then add('  definition shape: '..shape(def)..' | wrapper: '..shape(v)) end
-    else add('  LOOKUP unavailable / no table result') end
-   end
-   if i%8==0 then task.wait() end
-  end
+local function inspectDefinition(v,id,category)
+ if type(v)~='table' then return nil end
+ local d=type(v.Data)=='table' and v.Data or v
+ local got=idof(d) or idof(v)
+ if got~=id then return nil end
+ local kind=field(d,{'Type','Category'}) or field(v,{'Type','Category'})
+ if category~='Items' and kind~=nil and aliases[norm(kind)]~=category then return nil end
+ if category=='Items' and kind~=nil then
+  local k=norm(kind)
+  if k=='fish' or k=='rod' or k=='rods' or k=='fishingrod' or k=='fishingrods' then return nil end
  end
- for _,k in ipairs(sorted(root.Inventory)) do local c=cat(k); if c and type(root.Inventory[k])=='table' then inspect('Inventory.'..tostring(k),root.Inventory[k],c) end end
- -- Outside inventory: inspect only named collection fields, never dump root contents.
- local containers={'Settings','Cosmetics','Collection','Collections','Owned','Styles','Equipment'}
- local function outside(t,path)
+ local name=field(d,{'Name','DisplayName'}) or field(v,{'Name','DisplayName'})
+ local icon,iconKey=field(d,{'Icon','Image','Texture','Thumbnail','AssetId'})
+ local path=(d==v and '' or 'Data.')..(iconKey or '?')
+ if icon==nil and d~=v then icon,iconKey=field(v,{'Icon','Image','Texture','Thumbnail','AssetId'}); path=iconKey or '?' end
+ if not ((type(icon)=='string' and icon~='') or (type(icon)=='number' and icon>0)) then icon=nil end
+ if type(name)~='string' or name=='' then name=nil end
+ local stats={}; local seen={}
+ local keys={'Luck','LuckMultiplier','BonusSize','SizeMultiplier','MutationChance','ShinyChance','Speed','Weight','MaxWeight','Duration','ActiveDuration','UsesUntilActivation','Cooldown','Effect','Tier','Rarity'}
+ for _,source in ipairs({d,v,type(d.Stats)=='table' and d.Stats or {},type(v.Stats)=='table' and v.Stats or {},type(v.Modifiers)=='table' and v.Modifiers or {}}) do
+  for _,k in ipairs(keys) do local s=field(source,{k}); if s~=nil and not seen[k] then stats[#stats+1]=k..'='..clean(s,32); seen[k]=true end end
+ end
+ return {name=name,icon=icon,iconPath=path,kind=kind,stats=table.concat(stats,' | ')}
+end
+local function lookup(util,category,id)
+ local method=methods[category]; local fn=util[method]
+ if type(fn)~='function' then return nil,'getter missing' end
+ -- Signature is not yet known. Try only the explicitly selected catalog getter.
+ for _,style in ipairs({'colon','dot'}) do
+  local ok,v
+  if style=='colon' then ok,v=pcall(fn,util,id) else ok,v=pcall(fn,id) end
+  if ok then local result=inspectDefinition(v,id,category); if result then return result,style end end
+ end
+ return nil,'no validated ID/type match'
+end
+local function scanCategory(category)
+ local replion=exact('Packages','Replion'); local d=replion.Client:GetReplion('Data')
+ assert(d and not d.Destroyed,'Data not ready')
+ local root=d:Get(); assert(type(root)=='table','Data unavailable')
+ local util=exact('Shared','ItemUtility'); assert(type(util)=='table','ItemUtility unavailable')
+ local collections={}; local visited={}
+ local function locate(t,path)
   if type(t)~='table' then return end
-  for _,k in ipairs(sorted(t)) do local c=type(k)=='string' and cat(k); if c and type(t[k])=='table' then inspect(path..'.'..k,t[k],c) end end
+  for k,v in pairs(t) do
+   if type(k)=='string' and aliases[norm(k)]==category and type(v)=='table' and not visited[v] then
+    visited[v]=true; collections[#collections+1]={path=path..'.'..k,rows=v}
+   end
+  end
  end
- outside(root,'Data')
- for _,k in ipairs(containers) do outside(root[k],'Data.'..k) end
- add('\n=== COVERAGE ==='); for _,c in ipairs(targets) do add(c..': '..(found[c] and 'collection seen' or 'no targeted collection found')) end
- add('Note: IDs are category-scoped candidates; lookup matches do not prove correct icon. No collection found does not mean no owned items.')
- return table.concat(out,'\n')
+ locate(root.Inventory,'Inventory'); locate(root,'Data')
+ for _,k in ipairs({'Settings','Cosmetics','Collection','Collections','Owned','Styles','Equipment'}) do locate(root[k],'Data.'..k) end
+ local groups={}; local ids={}; local paths={}; local records,unknown,weighted,limited=0,0,0,false
+ for _,c in ipairs(collections) do
+  paths[#paths+1]=c.path
+  local n=0
+  for _,item in pairs(c.rows) do
+   n=n+1; if n>20000 then limited=true; break end
+   records=records+1
+   local w=type(item)=='table' and (field(item.Metadata,{'Weight'}) or field(item,{'Weight'})) or nil
+   local id=type(item)=='table' and idof(item) or nil
+   if category=='Items' and type(w)=='number' then weighted=weighted+1
+   elseif not validId(id) then unknown=unknown+1
+   else
+    if not groups[id] then groups[id]=0; ids[#ids+1]=id end
+    groups[id]=groups[id]+1
+   end
+   if n%500==0 then task.wait() end
+  end
+ end
+ table.sort(ids)
+ local result={category=category,method=methods[category],getter=type(util[methods[category]])=='function',paths=paths,records=records,unknown=unknown,weighted=weighted,limited=limited,totalIds=#ids,rows={},matches=0,names=0,icons=0}
+ for i,id in ipairs(ids) do
+  if i>120 then result.limited=true; break end
+  local def,style=lookup(util,category,id)
+  if def then result.matches=result.matches+1; if def.name then result.names=result.names+1 end; if def.icon then result.icons=result.icons+1 end end
+  result.rows[#result.rows+1]={id=id,count=groups[id],def=def,style=style}
+  if i%8==0 then task.wait() end
+ end
+ return result
 end
--- Report panel; visual validation is manual.
-local gui=Instance.new('ScreenGui'); gui.Name=NAME; gui.ResetOnSpawn=false; gui.DisplayOrder=160; gui.Parent=pg
-local frame=Instance.new('Frame'); frame.Size=UDim2.fromScale(.92,.84); frame.Position=UDim2.fromScale(.04,.08); frame.BackgroundColor3=Color3.fromRGB(12,22,36); frame.Parent=gui
-local function label(class,text,x,y,w,h)
- local o=Instance.new(class); o.Position=UDim2.new(x,0,y,0); o.Size=UDim2.new(w,0,h,0); o.Text=text; o.TextColor3=Color3.fromRGB(211,240,248); o.BackgroundColor3=Color3.fromRGB(23,53,70); o.Font=Enum.Font.Gotham; o.TextSize=13; o.Parent=frame; return o
+-- Screenshot-friendly local report UI. No clipboard or executor-specific APIs.
+local NAME='KIMS_INVENTORY_SCANNER_V2'
+for _,n in ipairs({NAME,'KIMS_INVENTORY_SCANNER_V1'}) do local old=pg:FindFirstChild(n); if old then old:Destroy() end end
+local gui=Instance.new('ScreenGui'); gui.Name=NAME; gui.ResetOnSpawn=false; gui.DisplayOrder=161; gui.Parent=pg
+local frame=Instance.new('Frame'); frame.Size=UDim2.fromScale(.95,.92); frame.Position=UDim2.fromScale(.025,.04); frame.BackgroundColor3=Color3.fromRGB(9,20,35); frame.Parent=gui
+local function make(class,txt,x,y,w,h)
+ local o=Instance.new(class); o.Position=UDim2.fromScale(x,y); o.Size=UDim2.fromScale(w,h); o.Text=txt; o.TextColor3=Color3.fromRGB(217,244,255); o.BackgroundColor3=Color3.fromRGB(22,48,67); o.BorderSizePixel=0; o.Font=Enum.Font.Gotham; o.TextScaled=true; o.Parent=frame
+ local lim=Instance.new('UITextSizeConstraint'); lim.MaxTextSize=20; lim.MinTextSize=9; lim.Parent=o
+ return o
 end
-label('TextLabel','KIMS TECH | INVENTORY SCANNER V1',.02,.02,.86,.07)
-local status=label('TextLabel','Ready | scan selected owned inventory',.02,.10,.96,.06); status.TextScaled=true
-local scroll=Instance.new('ScrollingFrame'); scroll.Position=UDim2.fromScale(.02,.18); scroll.Size=UDim2.fromScale(.96,.68); scroll.BackgroundColor3=Color3.fromRGB(6,13,23); scroll.CanvasSize=UDim2.new(); scroll.AutomaticCanvasSize=Enum.AutomaticSize.Y; scroll.Parent=frame
-local report=Instance.new('TextBox'); report.Size=UDim2.new(1,-12,0,0); report.AutomaticSize=Enum.AutomaticSize.Y; report.MultiLine=true; report.ClearTextOnFocus=false; report.TextEditable=true; report.TextWrapped=true; report.TextXAlignment=Enum.TextXAlignment.Left; report.TextYAlignment=Enum.TextYAlignment.Top; report.TextColor3=Color3.fromRGB(214,234,246); report.BackgroundTransparency=1; report.Font=Enum.Font.Code; report.TextSize=12; report.Text='Ready'; report.Parent=scroll
-local busy=false; local last=''; local reports={}
-local function run(fn)
- if busy then return end; busy=true; status.Text='Scanning...'; task.spawn(function()
-  local ok,txt=pcall(fn); last=ok and txt or 'SCAN ERROR: '..clean(txt); reports[#reports+1]=last; if #reports>3 then table.remove(reports,1) end; if not gui.Parent then return end
-  report.Text=last; scroll.CanvasPosition=Vector2.new(0,0); status.Text=ok and 'Scan complete | copy report' or 'Scan failed | copy error'; busy=false
-  print(last)
+local title=make('TextLabel','KIMS TECH | INVENTORY SCANNER V2',.015,.015,.84,.075)
+local close=make('TextButton','CLOSE',.865,.015,.12,.075); close.Activated:Connect(function() gui:Destroy() end)
+local status=make('TextLabel','Pilih kategori untuk scan',.015,.10,.97,.065)
+local buttons={}; local results={}; local selected='Baits'; local page=1; local busy=false
+local body=make('TextLabel','',.015,.32,.97,.54); body.Font=Enum.Font.Code; body.BackgroundColor3=Color3.fromRGB(5,12,23); body.TextScaled=false; body.TextWrapped=true; body.TextXAlignment=Enum.TextXAlignment.Left; body.TextYAlignment=Enum.TextYAlignment.Top
+local pad=Instance.new('UIPadding'); pad.PaddingLeft=UDim.new(0,9); pad.PaddingTop=UDim.new(0,5); pad.PaddingRight=UDim.new(0,8); pad.Parent=body
+local function resize() body.TextSize=math.max(9,math.min(17,math.floor(body.AbsoluteSize.Y/15),math.floor(body.AbsoluteSize.X/48))) end
+body:GetPropertyChangedSignal('AbsoluteSize'):Connect(resize); resize()
+local prev=make('TextButton','< BACK',.015,.88,.20,.10)
+local counter=make('TextLabel','1 / 1',.225,.88,.27,.10)
+local nextb=make('TextButton','NEXT >',.505,.88,.20,.10)
+local rescan=make('TextButton','SCAN ULANG',.715,.88,.27,.10)
+local pageSize=2
+local function render()
+ for c,b in pairs(buttons) do b.BackgroundColor3=c==selected and Color3.fromRGB(0,106,125) or Color3.fromRGB(22,48,67) end
+ local r=results[selected]
+ if not r then body.Text='Memilih kategori: '..selected; counter.Text='- / -'; return end
+ if r.err then body.Text='SCAN ERROR | '..selected..'\n'..r.err; counter.Text='1 / 1'; return end
+ local maxPage=math.max(1,math.ceil(#r.rows/pageSize)); page=math.max(1,math.min(maxPage,page)); counter.Text=page..' / '..maxPage
+ local lines={selected:upper()..' | '..r.method..' | getter='..(r.getter and 'YES' or 'NO'),
+  'Records: '..r.records..' | IDs: '..r.totalIds..' | Tested: '..#r.rows..' | Match: '..r.matches,
+  'Names: '..r.names..' | Icons: '..r.icons..' | Unknown records: '..r.unknown..(r.limited and ' | LIMITED' or ''),
+  'Source: '..(#r.paths>0 and clean(table.concat(r.paths,', '),105) or 'No targeted collection found')}
+ if selected=='Items' then lines[#lines+1]='Generic lookup: identity still needs visual validation.' end
+ if r.weighted>0 then lines[#lines+1]='Weighted Items excluded: '..r.weighted..' (likely fish)' end
+ if #r.rows==0 then lines[#lines+1]='No confirmed numeric ID records in targeted paths. Not proof of empty inventory.' end
+ for i=(page-1)*pageSize+1,math.min(page*pageSize,#r.rows) do
+  local x=r.rows[i]; local d=x.def
+  lines[#lines+1]=''
+  lines[#lines+1]='ID '..x.id..' | records='..x.count..' | '..x.style
+  if d then
+   lines[#lines+1]='Name: '..clean(d.name or 'NOT FOUND',55)..' | Type: '..clean(d.kind or 'UNKNOWN',25)
+   lines[#lines+1]='Icon: '..clean(d.icon or 'NOT FOUND',80)..' ['..d.iconPath..']'
+   lines[#lines+1]='Stats: '..clean(d.stats~='' and d.stats or 'NOT FOUND',100)
+  else lines[#lines+1]='No validated definition. Do not map this ID yet.' end
+ end
+ body.Text=table.concat(lines,'\n')
+end
+local function choose(c,force)
+ if busy then return end
+ selected=c; page=1
+ if results[c] and not force then status.Text='Hasil tersimpan | Screenshot setiap halaman'; render(); return end
+ busy=true; status.Text='Scanning '..c..' ...'; results[c]=nil; render()
+ task.spawn(function()
+  local ok,r=pcall(scanCategory,c); results[c]=ok and r or {err=clean(r,180)}; busy=false
+  if not gui.Parent then return end
+  status.Text=ok and 'Scan complete | Screenshot hasil' or 'Scan failed | Screenshot error'; render()
  end)
 end
-local function button(t,x,w,cb) local b=label('TextButton',t,x,.89,w,.08); b.Activated:Connect(cb); return b end
-button('SCAN DATA',.02,.28,function() run(scanData) end)
-button('COPY REPORT',.32,.32,function()
- if busy or last=='' then return end
- local txt=table.concat(reports,'\n\n--- NEXT SCAN ---\n\n')
- report.Text=txt; report:CaptureFocus(); report.CursorPosition=#txt+1; report.SelectionStart=1; status.Text='Selected: use device Copy or copy from console'
-end)
-button('CLEAR',.66,.16,function() if not busy then reports={}; last=''; report.Text='Ready'; status.Text='Cleared' end end)
-button('CLOSE',.84,.14,function() gui:Destroy() end)
--- Local UI sample is intentionally manual: use screenshots of each tab for visual validation.
-run(scanData)
+for i,c in ipairs(targets) do
+ local col=(i-1)%4; local row=math.floor((i-1)/4)
+ local b=make('TextButton',c,.015+col*.245,.175+row*.069,.235,.061); buttons[c]=b
+ b.Activated:Connect(function() choose(c,false) end)
+end
+prev.Activated:Connect(function() if not busy then page=page-1; render() end end)
+nextb.Activated:Connect(function() if not busy then page=page+1; render() end end)
+rescan.Activated:Connect(function() choose(selected,true) end)
+choose('Baits',false)
