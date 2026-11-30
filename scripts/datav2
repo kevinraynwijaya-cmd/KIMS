@@ -6,7 +6,7 @@ local HS=game:GetService('HttpService')
 local player=game:GetService('Players').LocalPlayer
 local parent=player:WaitForChild('PlayerGui',10)
 assert(parent,'PlayerGui unavailable')
-for _,name in ipairs({'KIMS_DATA_ENGINE_V6','KIMS_DATA_ENGINE_V7','KIMS_DATA_ENGINE_V8','KIMS_DATA_ENGINE_V9','KIMS_DATA_ENGINE_V10','KIMS_DATA_ENGINE_V11'}) do
+for _,name in ipairs({'KIMS_DATA_ENGINE_V6','KIMS_DATA_ENGINE_V7','KIMS_DATA_ENGINE_V8','KIMS_DATA_ENGINE_V9','KIMS_DATA_ENGINE_V10','KIMS_DATA_ENGINE_V11','KIMS_DATA_ENGINE_V12'}) do
     local old=parent:FindFirstChild(name); if old then old:Destroy() end
 end
 local function scalar(v)
@@ -76,7 +76,7 @@ local function scan()
     local data=replion.Client:GetReplion('Data'); assert(data and not data.Destroyed,'Data not ready')
     local root=data:Get(); assert(type(root)=='table' and type(root.Inventory)=='table','Inventory unavailable')
     local util=loadExact('Shared','ItemUtility'); assert(type(util)=='table' and type(util.GetItemData)=='function','GetItemData unavailable')
-    local out={schema='kims.catalog.snapshot.v8',engine='v11',captured_at_utc=os.date('!%Y-%m-%dT%H:%M:%SZ'),scope='owned inventory only',account={username=player.Name,user_id=tostring(player.UserId),coins=scalar(root.Coins),level=scalar(root.Level),xp=scalar(root.XP),rap=scalar(root.RAP)},catalog={},categories={},equipped={},enchant_ids={},tier_audit={},coverage={records=0,groups=0,resolved=0,resolved_records=0,icons=0,unresolved=0,missing_id=0,complete=true},notes={'Opt-in website sync. No actions on inventory. Icon is asset reference, not verified web rendering. Raw tier is not an official label. Counts are records, not stack quantity.'}}
+    local out={schema='kims.catalog.snapshot.v8',engine='v12',captured_at_utc=os.date('!%Y-%m-%dT%H:%M:%SZ'),scope='owned inventory only',account={username=player.Name,user_id=tostring(player.UserId),coins=scalar(root.Coins),level=scalar(root.Level),xp=scalar(root.XP),rap=scalar(root.RAP)},catalog={},categories={},equipped={},enchant_ids={},tier_audit={},coverage={records=0,groups=0,resolved=0,resolved_records=0,icons=0,unresolved=0,missing_id=0,complete=true},notes={'Opt-in website sync. No actions on inventory. Icon is asset reference, not verified web rendering. Raw tier is not an official label. Counts are records, not stack quantity.'}}
     local counts,cache,enchants,uuidRecords={}, {}, {}, {}
     local eq={rod=root.EquippedId,bait=root.EquippedBaitUUID,pet=root.EquippedPetUUID,skin=root.EquippedSkinUUID}
     local cats={}; for k,v in pairs(root.Inventory) do if type(k)=='string' and type(v)=='table' then cats[#cats+1]=k end end; table.sort(cats)
@@ -141,19 +141,57 @@ local function scan()
     local ok,t=pcall(loadExact,'Shared','TierUtility'); out.tier_audit=ok and tierAudit(t) or {note='TierUtility unavailable'}
     return out,uuidRecords,counts
 end
--- No credentials stored or logged. Enter one scoped key privately, then START.
+-- V12 remembers a scoped server token, not the primary account key.
 local endpoint='https://stats.kims.asia/v2/sync.php'
-local gui=Instance.new('ScreenGui'); gui.Name='KIMS_DATA_ENGINE_V11'; gui.ResetOnSpawn=false; gui.DisplayOrder=151; gui.Parent=parent
-local frame=Instance.new('Frame'); frame.AnchorPoint=Vector2.new(0,1); frame.Position=UDim2.new(0,8,1,-8); frame.Size=UDim2.fromOffset(320,202); frame.BackgroundColor3=Color3.fromRGB(13,21,34); frame.Parent=gui
-local function text(class,t,x,y,w,h)
- local l=Instance.new(class); l.Position=UDim2.fromOffset(x,y); l.Size=UDim2.fromOffset(w,h); l.BackgroundColor3=Color3.fromRGB(24,39,56); l.Text=t; l.TextColor3=Color3.fromRGB(221,240,248); l.Font=Enum.Font.Gotham; l.TextSize=12; l.TextWrapped=true; l.Parent=frame; return l
+local authEndpoint='https://stats.kims.asia/v2/device-auth.php'
+local uid=tostring(player.UserId)
+local file='KIMS_LIVE_V12_'..uid..'.json'
+local canStore=type(readfile)=='function' and type(writefile)=='function'
+local saved=nil
+if canStore then
+ local ok,v=pcall(function()return HS:JSONDecode(readfile(file))end)
+ if ok and type(v)=='table' and v.user_id==uid and type(v.device)=='string' and type(v.token)=='string' and v.token:match('^kims12_[a-f0-9]+$') and #v.token==71 then saved=v end
 end
-text('TextLabel','KIMS TECH | LIVE SYNC V11',8,6,304,24)
-text('TextLabel',player.Name..' | ID '..tostring(player.UserId),8,32,304,24)
-local keybox=text('TextBox','',8,60,304,30); keybox.PlaceholderText='Paste private account key'; keybox.ClearTextOnFocus=false; keybox.TextWrapped=false
-local status=text('TextLabel','Ready. START enables 2s activity / 30s inventory sync.',8,94,304,62)
-local start=text('TextButton','START',8,163,96,30); local stop=text('TextButton','STOP',112,163,96,30); local close=text('TextButton','CLOSE',216,163,96,30)
+local device=saved and saved.device or HS:GenerateGUID(false)
+local function store(token)
+ saved={user_id=uid,device=device,token=token}
+ if not canStore then return false end
+ local ok=pcall(function()writefile(file,HS:JSONEncode(saved))end);return ok
+end
+local function forgetLocal()
+ saved=nil
+ if canStore then pcall(function()writefile(file,'{}')end) end
+end
+local gui=Instance.new('ScreenGui');gui.Name='KIMS_DATA_ENGINE_V12';gui.ResetOnSpawn=false;gui.DisplayOrder=151;gui.IgnoreGuiInset=true;gui.Parent=parent
+local frame=Instance.new('Frame');frame.AnchorPoint=Vector2.new(.5,.5);frame.Position=UDim2.fromScale(.5,.5);frame.Size=UDim2.fromOffset(352,300);frame.BackgroundColor3=Color3.fromRGB(11,20,33);frame.BorderSizePixel=0;frame.Parent=gui
+local function round(o,r)local c=Instance.new('UICorner');c.CornerRadius=UDim.new(0,r);c.Parent=o end
+round(frame,18);local stroke=Instance.new('UIStroke');stroke.Color=Color3.fromRGB(78,186,191);stroke.Thickness=1.3;stroke.Transparency=.2;stroke.Parent=frame
+local grad=Instance.new('UIGradient');grad.Color=ColorSequence.new(Color3.fromRGB(20,43,58),Color3.fromRGB(10,17,29));grad.Rotation=105;grad.Parent=frame
+local scale=Instance.new('UIScale');scale.Parent=frame
+local function fit()local cam=workspace.CurrentCamera;if cam then local v=cam.ViewportSize;scale.Scale=math.min(1,(v.X-20)/352,(v.Y-20)/300) end end
+fit();if workspace.CurrentCamera then workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Connect(fit)end
+local function text(class,t,x,y,w,h,bg)
+ local l=Instance.new(class);l.Position=UDim2.fromOffset(x,y);l.Size=UDim2.fromOffset(w,h);l.BackgroundColor3=bg or Color3.fromRGB(18,33,48);l.BorderSizePixel=0;l.Text=t;l.TextColor3=Color3.fromRGB(221,240,248);l.Font=Enum.Font.Gotham;l.TextSize=12;l.TextWrapped=true;l.Parent=frame;round(l,9);return l
+end
+local brand=text('TextLabel','KIMS TECH  /  INTELLIGENCE',17,12,285,22);brand.BackgroundTransparency=1;brand.TextColor3=Color3.fromRGB(93,229,220);brand.Font=Enum.Font.GothamBold;brand.TextXAlignment=Enum.TextXAlignment.Left
+local title=text('TextLabel','LIVE SYNC ENGINE',17,35,285,30);title.BackgroundTransparency=1;title.Font=Enum.Font.GothamBold;title.TextSize=23;title.TextXAlignment=Enum.TextXAlignment.Left
+local x=text('TextButton','×',310,12,30,30);x.TextSize=23
+local who=text('TextLabel',player.Name..'  •  ID '..uid,16,75,320,39);who.Font=Enum.Font.GothamMedium
+local status=text('TextLabel','Checking access...',16,124,320,76);status.TextSize=13
+local keybox=text('TextBox','',16,210,320,34);keybox.PlaceholderText='Enter private account key';keybox.ClearTextOnFocus=false;keybox.TextWrapped=false
+local activate=text('TextButton','ACTIVATE & CONNECT',16,252,320,34,Color3.fromRGB(26,117,122));activate.Font=Enum.Font.GothamBold
+local reset=text('TextButton','Forget saved access',16,252,320,28);reset.Visible=false;reset.TextColor3=Color3.fromRGB(143,172,189)
+local reopen=Instance.new('TextButton');reopen.Size=UDim2.fromOffset(42,30);reopen.Position=UDim2.new(1,-50,0,12);reopen.Text='KIMS';reopen.Font=Enum.Font.GothamBold;reopen.TextSize=11;reopen.BackgroundColor3=Color3.fromRGB(17,46,55);reopen.TextColor3=Color3.fromRGB(93,229,220);reopen.Visible=false;reopen.Parent=gui;round(reopen,8)
+x.Activated:Connect(function()frame.Visible=false;reopen.Visible=true end);reopen.Activated:Connect(function()frame.Visible=true;reopen.Visible=false end)
 local running,busy=false,false
+local function activationUI(msg)keybox.Visible=true;activate.Visible=true;reset.Visible=false;status.Text=msg;status.TextColor3=Color3.fromRGB(239,193,116)end
+local function onlineUI(msg)keybox.Visible=false;activate.Visible=false;reset.Visible=true;status.Text=msg;status.TextColor3=Color3.fromRGB(93,229,220)end
+local function auth(token,action)
+ if type(request)~='function' then return nil,nil end
+ local ok,r=pcall(request,{Url=authEndpoint,Method='POST',Headers={['Content-Type']='application/json',['X-KIMS-Key']=token},Body=HS:JSONEncode({action=action,user_id=uid,device=device})})
+ if not ok or type(r)~='table' then return nil,nil end
+ local code=tonumber(r.StatusCode or r.Status);local okj,d=pcall(function()return HS:JSONDecode(r.Body)end);return code,okj and d or nil
+end
 local function transport(body,key,fast)
  -- A permitted environment must supply an HTTPS POST transport. No workaround or credential forwarding.
  local fn=type(request)=='function' and request or nil
@@ -162,7 +200,7 @@ local function transport(body,key,fast)
  if not ok or type(res)~='table' then return nil,'Network request failed' end
  local code=tonumber(res.StatusCode or res.Status); if code~=200 then return code,'Server rejected: HTTP '..tostring(code or '?') end
  local j,data=pcall(function() return HS:JSONDecode(res.Body) end); if not j or type(data)~='table' or data.ok~=true then return nil,'Invalid server response' end
- return 200,(fast and 'FAST OK' or 'FULL OK')..' | '..tostring(data.received_at_utc or '')
+ return 200,(fast and 'Live activity connected' or 'Inventory sync connected')
 end
 -- Fast reads only owned Items. Complete scans form the local baseline; no game writes.
 local fastCache={}
@@ -195,11 +233,9 @@ local function quickRead(previous)
  end
  return current,events,{coins=scalar(root.Coins),level=scalar(root.Level),xp=scalar(root.XP),rap=scalar(root.RAP)}
 end
-start.Activated:Connect(function()
- if running or busy then return end
- local key=keybox.Text:gsub('%s',''); if #key~=70 or not key:match('^kims9_[a-f0-9]+$') then status.Text='Invalid key format';return end
- if type(request)~='function' then status.Text='HTTPS POST unavailable in this environment';return end
- keybox.Text='';running=true;busy=true
+local function begin(key)
+ if running or not gui.Parent then return end
+ running=true;busy=true;onlineUI('Access verified • Connecting...')
  task.spawn(function()
   local previous,pending=nil,{};local fullDue,fastDue,nextEventDue=0,0,0;local bound=false;local lastFull='waiting';local lastFast='waiting';local stats={}
   local function send(payload,fast)
@@ -214,7 +250,7 @@ start.Activated:Connect(function()
     if not running or not gui.Parent then break end
     if ok and d.coverage.complete then
      local code,msg=send(d,false);lastFull=msg
-     if rejected(code) then status.Text=msg;break end
+     if code==401 or code==403 then forgetLocal();activationUI('Access expired or revoked. Enter key again.');break end
      if code==200 then bound=true;fullDue=os.clock()+30 else fullDue=os.clock()+10 end
     else lastFull='Full scan unavailable';fullDue=os.clock()+10 end
    end
@@ -227,17 +263,46 @@ start.Activated:Connect(function()
     if bound and (os.clock()>=fastDue or (#pending>0 and os.clock()>=nextEventDue)) then
      local batch={};for i=1,math.min(#pending,100) do batch[i]=pending[i] end
      local code,msg=send({schema='kims.activity.v11',user_id=tostring(player.UserId),events=batch,stats=stats},true);lastFast=msg
-     if rejected(code) then status.Text=msg;break end
+     if code==401 or code==403 then forgetLocal();activationUI('Access expired or revoked. Enter key again.');break end
      if code==200 then for _=1,#batch do table.remove(pending,1) end end
      nextEventDue=os.clock()+(code==200 and 2 or 5)
      fastDue=os.clock()+(code==200 and 5 or 5)
     end
    else lastFast='Fast scan unavailable; baseline retained' end
-   if running and gui.Parent then status.Text=lastFull..'\n'..lastFast..' | Queue '..#pending end
+   if running and gui.Parent then status.Text=lastFull..'\n'..lastFast..' • Pending '..#pending end
    task.wait(1)
   end
   key=nil;running=false;busy=false
+  if gui.Parent and saved then status.Text='Sync paused • execute again or forget saved access' end
  end)
+end
+local function activateKey()
+ if busy or running then return end
+ local key=keybox.Text:gsub('%s','');if #key~=70 or not key:match('^kims9_[a-f0-9]+$') then activationUI('Invalid account key format');return end
+ keybox.Text='';busy=true;onlineUI('Verifying account access...')
+ task.spawn(function()
+  local code,d=auth(key,'activate');key=nil;busy=false
+  if not gui.Parent then return end
+  if code==200 and type(d)=='table' and d.ok and type(d.token)=='string' and #d.token==71 and d.token:match('^kims12_[a-f0-9]+$') then local persisted=store(d.token);begin(d.token);if not persisted then reset.Text='Forget access • storage unavailable' end
+  else activationUI('Activation failed ('..tostring(code or 'network')..'). Enter key to retry.')end
+ end)
+end
+activate.Activated:Connect(activateKey)
+reset.Activated:Connect(function()
+ if not saved or (busy and not running) then return end
+ local token=saved.token;running=false;forgetLocal();activationUI('Saved access removed. Enter key to activate.')
+ task.spawn(function()auth(token,'forget')end)
 end)
-stop.Activated:Connect(function() running=false;keybox.Text='';status.Text='Stopped. Enter key to restart.' end)
-close.Activated:Connect(function() running=false;keybox.Text='';gui:Destroy() end)
+if saved then
+ busy=true;onlineUI('Verifying saved device access...')
+ task.spawn(function()
+  while gui.Parent and saved do
+   local code,d=auth(saved.token,'verify')
+   if not gui.Parent or not saved then busy=false;return end
+   if code==200 and type(d)=='table' and d.ok then busy=false;begin(saved.token);return end
+   if code==401 or code==403 or code==400 then forgetLocal();busy=false;activationUI('Saved access invalid. Enter private key.');return end
+   status.Text='Server unavailable • retrying automatically';task.wait(5)
+  end
+  busy=false
+ end)
+else activationUI('Activation required • first use on this device') end
