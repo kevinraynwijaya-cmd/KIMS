@@ -1,6 +1,7 @@
--- KIMS TECH | WEBHOOK SIMULATION V1.2
+print("[KIMS V1.3] START")
+-- KIMS TECH | WEBHOOK SIMULATION V1.3
 -- Synthetic data only. No game event hooks, no account data collection.
--- Auto-starts a synthetic dry run and displays a local status notification.
+-- Auto-starts a synthetic dry run and displays a persistent local test panel.
 local function run(config)
     config = config or {}
     local mode = config.Mode or "DRY_RUN"
@@ -44,7 +45,7 @@ local function run(config)
                 field("Chance", "1 / 1,000,000"),
                 field("Location", "TEST LOCATION")
             },
-            footer = {text = "KIMS TECH | SIMULATION V1.2"},
+            footer = {text = "KIMS TECH | SIMULATION V1.3"},
             timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
         }}
     }
@@ -87,15 +88,58 @@ local function run(config)
     end
     return result(false, "WEBHOOK_REJECTED_HTTP_" .. code, { sent = false, httpStatus = code })
 end
-local output = run({ Mode = "DRY_RUN", Rarity = "COMMON" })
-local notified = pcall(function()
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "KIMS WEBHOOK V1.2",
-        Text = output.status .. " | Simulation only",
-        Duration = 8
-    })
+local ok, output = pcall(run, { Mode = "DRY_RUN", Rarity = "COMMON" })
+local status = ok and output.status or "DRY_RUN_ERROR"
+print("[KIMS V1.3] " .. status)
+if not ok then warn("[KIMS V1.3] Simulation failed:", output) end
+local guiOK, guiError = pcall(function()
+    local player = assert(game:GetService("Players").LocalPlayer, "LocalPlayer unavailable")
+    local parent = assert(player:WaitForChild("PlayerGui", 10), "PlayerGui unavailable")
+    local previous = parent:FindFirstChild("KIMSWebhookTestV13")
+    if previous then previous:Destroy() end
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "KIMSWebhookTestV13"
+    gui.ResetOnSpawn = false
+    local panel = Instance.new("Frame")
+    panel.Size = UDim2.new(0, 280, 0, 132)
+    panel.Position = UDim2.new(0.5, -140, 0.3, 0)
+    panel.BackgroundColor3 = Color3.fromRGB(22, 25, 36)
+    panel.Parent = gui
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 10)
+    corner.Parent = panel
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -40, 0, 36)
+    title.Position = UDim2.new(0, 8, 0, 4)
+    title.BackgroundTransparency = 1
+    title.Text = "KIMS WEBHOOK V1.3"
+    title.TextColor3 = Color3.fromRGB(240, 240, 250)
+    title.TextSize = 17
+    title.Parent = panel
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -16, 0, 80)
+    label.Position = UDim2.new(0, 8, 0, 42)
+    label.BackgroundTransparency = 1
+    label.Text = status .. "\nALL RARITY ENABLED\nSimulation only | Discord not sent"
+    label.TextColor3 = ok and output.ok and Color3.fromRGB(120, 230, 160) or Color3.fromRGB(255, 130, 130)
+    label.TextSize = 14
+    label.TextWrapped = true
+    label.Parent = panel
+    local close = Instance.new("TextButton")
+    close.Size = UDim2.new(0, 28, 0, 28)
+    close.Position = UDim2.new(1, -34, 0, 6)
+    close.Text = "X"
+    close.TextSize = 14
+    close.BackgroundColor3 = Color3.fromRGB(65, 70, 84)
+    close.TextColor3 = Color3.fromRGB(255, 255, 255)
+    close.Parent = panel
+    close.Activated:Connect(function() gui:Destroy() end)
+    gui.Parent = parent
 end)
-if not notified then
-    print("[KIMS WEBHOOK TEST] On-screen notification unavailable; see console.")
+if guiOK then
+    print("[KIMS V1.3] GUI_OK")
+else
+    warn("[KIMS V1.3] GUI_ERROR:", guiError)
 end
-return output
+if ok then return output end
+return {ok = false, status = status, sent = false}
