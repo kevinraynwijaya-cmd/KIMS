@@ -1,7 +1,7 @@
-print("[KIMS V1.3] START")
--- KIMS TECH | WEBHOOK SIMULATION V1.3
+print("[KIMS V1.4] START")
+-- KIMS TECH | WEBHOOK SIMULATION V1.4
 -- Synthetic data only. No game event hooks, no account data collection.
--- Auto-starts a synthetic dry run and displays a persistent local test panel.
+-- Auto-starts a dry run; live tests require an explicit button press.
 local function run(config)
     config = config or {}
     local mode = config.Mode or "DRY_RUN"
@@ -45,7 +45,7 @@ local function run(config)
                 field("Chance", "1 / 1,000,000"),
                 field("Location", "TEST LOCATION")
             },
-            footer = {text = "KIMS TECH | SIMULATION V1.3"},
+            footer = {text = "KIMS TECH | SIMULATION V1.4"},
             timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
         }}
     }
@@ -53,6 +53,7 @@ local function run(config)
         return result(true, "DRY_RUN_OK", { sent = false, payload = payload })
     end
     local url = config.WebhookURL
+    if type(url) == "string" then url = url:match("^%s*(.-)%s*$") end
     if type(url) ~= "string" or not url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") then
         return result(false, "INVALID_DISCORD_WEBHOOK_URL", { sent = false })
     end
@@ -62,13 +63,21 @@ local function run(config)
     if transport == nil then
         transport = function(destination, body)
             local http = game:GetService("HttpService")
-            local response = http:RequestAsync({
+            local options = {
                 Url = destination,
                 Method = "POST",
                 Headers = { ["Content-Type"] = "application/json" },
                 Body = http:JSONEncode(body)
-            })
-            return response.StatusCode
+            }
+            -- Use a host-provided HTTP transport if present; otherwise HttpService.
+            local send = request or http_request
+            local response
+            if type(send) == "function" then
+                response = send(options)
+            else
+                response = http:RequestAsync(options)
+            end
+            return response.StatusCode or response.status_code or response.Status
         end
     end
     if type(transport) ~= "function" then
@@ -88,58 +97,111 @@ local function run(config)
     end
     return result(false, "WEBHOOK_REJECTED_HTTP_" .. code, { sent = false, httpStatus = code })
 end
-local ok, output = pcall(run, { Mode = "DRY_RUN", Rarity = "COMMON" })
-local status = ok and output.status or "DRY_RUN_ERROR"
-print("[KIMS V1.3] " .. status)
-if not ok then warn("[KIMS V1.3] Simulation failed:", output) end
+local initial = run({Mode = "DRY_RUN", Rarity = "COMMON"})
 local guiOK, guiError = pcall(function()
     local player = assert(game:GetService("Players").LocalPlayer, "LocalPlayer unavailable")
     local parent = assert(player:WaitForChild("PlayerGui", 10), "PlayerGui unavailable")
-    local previous = parent:FindFirstChild("KIMSWebhookTestV13")
-    if previous then previous:Destroy() end
+    for _, name in ipairs({"KIMSWebhookTestV13", "KIMSWebhookTestV14"}) do
+        local old = parent:FindFirstChild(name)
+        if old then old:Destroy() end
+    end
     local gui = Instance.new("ScreenGui")
-    gui.Name = "KIMSWebhookTestV13"
+    gui.Name = "KIMSWebhookTestV14"
     gui.ResetOnSpawn = false
     local panel = Instance.new("Frame")
-    panel.Size = UDim2.new(0, 280, 0, 132)
-    panel.Position = UDim2.new(0.5, -140, 0.3, 0)
+    panel.Size = UDim2.new(0.94, 0, 0, 262)
+    panel.Position = UDim2.new(0.5, 0, 0.5, 0)
+    panel.AnchorPoint = Vector2.new(0.5, 0.5)
     panel.BackgroundColor3 = Color3.fromRGB(22, 25, 36)
     panel.Parent = gui
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 10)
-    corner.Parent = panel
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, -40, 0, 36)
-    title.Position = UDim2.new(0, 8, 0, 4)
-    title.BackgroundTransparency = 1
-    title.Text = "KIMS WEBHOOK V1.3"
-    title.TextColor3 = Color3.fromRGB(240, 240, 250)
+    local limit = Instance.new("UISizeConstraint")
+    limit.MaxSize = Vector2.new(380, 262)
+    limit.Parent = panel
+    local function round(obj)
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(0, 8)
+        c.Parent = obj
+    end
+    round(panel)
+    local function item(class, name, text, x, y, w, h)
+        local obj = Instance.new(class)
+        obj.Name = name
+        obj.Position = UDim2.new(0, x, 0, y)
+        obj.Size = UDim2.new(1, w, 0, h)
+        obj.BackgroundTransparency = class == "TextLabel" and 1 or 0
+        obj.BackgroundColor3 = Color3.fromRGB(39, 44, 61)
+        obj.TextColor3 = Color3.fromRGB(240, 240, 250)
+        obj.Font = Enum.Font.Gotham
+        obj.TextSize = 14
+        obj.Text = text
+        obj.Parent = panel
+        if class ~= "TextLabel" then round(obj) end
+        return obj
+    end
+    local title = item("TextLabel", "Title", "KIMS WEBHOOK V1.4", 12, 7, -54, 27)
     title.TextSize = 17
-    title.Parent = panel
-    local label = Instance.new("TextLabel")
-    label.Size = UDim2.new(1, -16, 0, 80)
-    label.Position = UDim2.new(0, 8, 0, 42)
-    label.BackgroundTransparency = 1
-    label.Text = status .. "\nALL RARITY ENABLED\nSimulation only | Discord not sent"
-    label.TextColor3 = ok and output.ok and Color3.fromRGB(120, 230, 160) or Color3.fromRGB(255, 130, 130)
-    label.TextSize = 14
-    label.TextWrapped = true
-    label.Parent = panel
-    local close = Instance.new("TextButton")
-    close.Size = UDim2.new(0, 28, 0, 28)
-    close.Position = UDim2.new(1, -34, 0, 6)
-    close.Text = "X"
-    close.TextSize = 14
-    close.BackgroundColor3 = Color3.fromRGB(65, 70, 84)
-    close.TextColor3 = Color3.fromRGB(255, 255, 255)
-    close.Parent = panel
-    close.Activated:Connect(function() gui:Destroy() end)
+    title.Font = Enum.Font.GothamBold
+    local close = item("TextButton", "Close", "X", 0, 7, 0, 27)
+    close.Size = UDim2.new(0, 28, 0, 27)
+    close.Position = UDim2.new(1, -35, 0, 7)
+    local hint = item("TextLabel", "Hint", "DISCORD WEBHOOK URL", 12, 38, -24, 19)
+    hint.TextXAlignment = Enum.TextXAlignment.Left
+    local url = item("TextBox", "WebhookURL", "", 12, 60, -24, 38)
+    url.PlaceholderText = "Paste Discord webhook URL here"
+    url.PlaceholderColor3 = Color3.fromRGB(155, 163, 180)
+    url.ClearTextOnFocus = false
+    url.TextXAlignment = Enum.TextXAlignment.Left
+    url.TextTruncate = Enum.TextTruncate.AtEnd
+    local rarities = {"COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "MYTHIC", "SECRET", "FORGOTTEN"}
+    local index = 1
+    local rarity = item("TextButton", "Rarity", "RARITY: COMMON  >", 12, 106, -24, 32)
+    local send = item("TextButton", "TestWebhook", "TEST WEBHOOK", 12, 146, -24, 38)
+    send.BackgroundColor3 = Color3.fromRGB(64, 81, 190)
+    send.Font = Enum.Font.GothamBold
+    local status = item("TextLabel", "Status", initial.status .. " | ALL RARITY ENABLED", 12, 188, -24, 38)
+    status.TextWrapped = true
+    status.TextColor3 = Color3.fromRGB(120, 230, 160)
+    local foot = item("TextLabel", "Footer", "SIMULATION ONLY | POWERED BY KIMS TECH", 12, 231, -24, 22)
+    foot.TextSize = 11
+    foot.TextColor3 = Color3.fromRGB(160, 168, 185)
+    local busy, closed = false, false
+    close.Activated:Connect(function()
+        closed = true
+        url.Text = ""
+        gui:Destroy()
+    end)
+    rarity.Activated:Connect(function()
+        if busy then return end
+        index = index % #rarities + 1
+        rarity.Text = "RARITY: " .. rarities[index] .. "  >"
+    end)
+    send.Activated:Connect(function()
+        if busy or closed then return end
+        busy = true
+        send.Text = "SENDING..."
+        status.Text = "Testing connection..."
+        status.TextColor3 = Color3.fromRGB(230, 200, 110)
+        local ok, result = pcall(run, {Mode = "LIVE_TEST", Rarity = rarities[index], WebhookURL = url.Text})
+        if closed then return end
+        busy = false
+        send.Text = "TEST WEBHOOK"
+        if not ok then
+            status.Text = "TEST_ERROR | check console"
+            status.TextColor3 = Color3.fromRGB(255, 130, 130)
+            warn("[KIMS V1.4] Unexpected test error (details hidden to protect webhook URL)")
+        elseif result.ok and result.sent then
+            status.Text = "SUCCESS | HTTP " .. tostring(result.httpStatus)
+            status.TextColor3 = Color3.fromRGB(120, 230, 160)
+        else
+            status.Text = result.status
+            status.TextColor3 = Color3.fromRGB(255, 130, 130)
+        end
+    end)
     gui.Parent = parent
 end)
 if guiOK then
-    print("[KIMS V1.3] GUI_OK")
+    print("[KIMS V1.4] GUI_OK")
 else
-    warn("[KIMS V1.3] GUI_ERROR:", guiError)
+    warn("[KIMS V1.4] GUI_ERROR:", guiError)
 end
-if ok then return output end
-return {ok = false, status = status, sent = false}
+return initial
