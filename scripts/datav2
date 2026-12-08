@@ -1,207 +1,177 @@
-print("[KIMS V1.4] START")
--- KIMS TECH | WEBHOOK SIMULATION V1.4
--- Synthetic data only. No game event hooks, no account data collection.
--- Auto-starts a dry run; live tests require an explicit button press.
-local function run(config)
-    config = config or {}
-    local mode = config.Mode or "DRY_RUN"
-    local function log(message)
-        print("[KIMS WEBHOOK TEST] " .. message)
-    end
-    local function result(ok, status, extra)
-        local output = extra or {}
-        output.ok, output.status = ok, status
-        log(status)
-        return output
-    end
-    if mode ~= "DRY_RUN" and mode ~= "LIVE_TEST" then
-        return result(false, "INVALID_MODE")
-    end
-    local rarity = string.upper(tostring(config.Rarity or "COMMON"))
-    if rarity == "FG" then rarity = "FORGOTTEN" end
-    if rarity == "SC" then rarity = "SECRET" end
-    local colors = {
-        COMMON = 9807270, UNCOMMON = 5763719, RARE = 3447003,
-        EPIC = 10181046, LEGENDARY = 15844367, MYTHIC = 15158332,
-        SECRET = 16766720, FORGOTTEN = 11027200
-    }
-    -- No rarity filter: future/new rarity labels use a neutral color.
-    local function field(name, value)
-        return {name = name, value = tostring(value), inline = true}
-    end
-    local payload = {
-        username = "KIMS WEBHOOK TEST",
-        content = "[SIMULATION] Synthetic fish catch - not a real catch.",
-        allowed_mentions = { parse = {} },
-        embeds = {{
-            title = "[TEST] " .. rarity .. " fish caught!",
-            description = "Synthetic data for KIMS webhook testing only.",
-            color = colors[rarity] or 9807270,
-            fields = {
-                field("Fish Name", "TEST FISH"),
-                field("Rarity / Variant", rarity .. " / TEST VARIANT"),
-                field("Player", "KIMS_TEST"),
-                field("Weight", "123.45 kg"),
-                field("Chance", "1 / 1,000,000"),
-                field("Location", "TEST LOCATION")
-            },
-            footer = {text = "KIMS TECH | SIMULATION V1.4"},
-            timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
-        }}
-    }
-    if mode == "DRY_RUN" then
-        return result(true, "DRY_RUN_OK", { sent = false, payload = payload })
-    end
-    local url = config.WebhookURL
-    if type(url) == "string" then url = url:match("^%s*(.-)%s*$") end
-    if type(url) ~= "string" or not url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") then
-        return result(false, "INVALID_DISCORD_WEBHOOK_URL", { sent = false })
-    end
-    -- An optional transport is useful for tests or a supported host HTTP API.
-    -- Its contract is transport(url, payload) -> numeric HTTP status code.
-    local transport = config.Transport
-    if transport == nil then
-        transport = function(destination, body)
-            local http = game:GetService("HttpService")
-            local options = {
-                Url = destination,
-                Method = "POST",
-                Headers = { ["Content-Type"] = "application/json" },
-                Body = http:JSONEncode(body)
-            }
-            -- Use a host-provided HTTP transport if present; otherwise HttpService.
-            local send = request or http_request
-            local response
-            if type(send) == "function" then
-                response = send(options)
-            else
-                response = http:RequestAsync(options)
+-- KIMS TECH | CATCH MONITOR V1.5 EXPERIMENTAL
+-- Passive observation of displayed text only; no game remotes or fishing automation.
+local Core = {}
+local function trim(s) return (s:match('^%s*(.-)%s*$')) end
+function Core.clean(s)
+    return trim((tostring(s or ''):gsub('<[^>]+>', ''):gsub('\194\160',' '):gsub('%s+',' ')))
+end
+function Core.fish(s)
+    s = Core.clean(s)
+    local name, weight = s:match('^(.+)%s+%(([%d][%d.,]*%s*[kK][gG])%)$')
+    if not name then return nil end
+    name = trim(name)
+    if #name < 2 or #name > 100 or name:lower():find(' obtained ',1,true) or name:find('!',1,true) then return nil end
+    return name, weight
+end
+function Core.chance(s)
+    s = Core.clean(s)
+    return s:match('^1%s+[iI][nN]%s+([%d][%d.,]*[kKmMbBtT]?)$') or s:match('^1%s*/%s*([%d][%d.,]*[kKmMbBtT]?)$')
+end
+function Core.url(s)
+    s = trim(tostring(s or '')):gsub('^https://discordapp%.com/', 'https://discord.com/')
+    if s:match('^https://discord%.com/api/webhooks/%d+/[%w_%-]+$') then return s end
+end
+-- Pair visible labels near each other, with chance above the fish name.
+function Core.match(labels, w, h)
+    local best, score
+    for _, a in ipairs(labels) do
+        local name, weight = Core.fish(a.text)
+        if name and a.x >= w*.22 and a.x <= w*.78 and a.y >= h*.18 and a.y <= h*.77 then
+            for _, b in ipairs(labels) do
+                local chance = Core.chance(b.text)
+                local dy, dx = a.y-b.y, math.abs(a.x-b.x)
+                if chance and dy >= -h*.025 and dy <= h*.15 and dx <= w*.18 then
+                    local q = dx/w + math.abs(dy)/h + math.abs(a.x/w-.5)*.6
+                    if not score or q < score then
+                        score=q; best={name=name,weight=weight,chance='1 in '..chance}
+                    end
+                end
             end
-            return response.StatusCode or response.status_code or response.Status
         end
     end
-    if type(transport) ~= "function" then
-        return result(false, "INVALID_TRANSPORT", { sent = false })
-    end
-    local success, code = pcall(transport, url, payload)
-    -- Do not print exception text: some HTTP clients include secret URLs.
-    if not success then
-        return result(false, "HTTP_REQUEST_ERROR", { sent = false })
-    end
-    code = tonumber(code)
-    if not code then
-        return result(false, "INVALID_HTTP_RESPONSE", { sent = false })
-    end
-    if code >= 200 and code < 300 then
-        return result(true, "WEBHOOK_ACCEPTED_HTTP_" .. code, { sent = true, httpStatus = code })
-    end
-    return result(false, "WEBHOOK_REJECTED_HTTP_" .. code, { sent = false, httpStatus = code })
+    return best
 end
-local initial = run({Mode = "DRY_RUN", Rarity = "COMMON"})
-local guiOK, guiError = pcall(function()
-    local player = assert(game:GetService("Players").LocalPlayer, "LocalPlayer unavailable")
-    local parent = assert(player:WaitForChild("PlayerGui", 10), "PlayerGui unavailable")
-    for _, name in ipairs({"KIMSWebhookTestV13", "KIMSWebhookTestV14"}) do
-        local old = parent:FindFirstChild(name)
-        if old then old:Destroy() end
+function Core.observe(state, fish, now)
+    if not fish then
+        if state.lastSeen and now-state.lastSeen >= .65 then state.key=nil end
+        return false
     end
-    local gui = Instance.new("ScreenGui")
-    gui.Name = "KIMSWebhookTestV14"
-    gui.ResetOnSpawn = false
-    local panel = Instance.new("Frame")
-    panel.Size = UDim2.new(0.94, 0, 0, 262)
-    panel.Position = UDim2.new(0.5, 0, 0.5, 0)
-    panel.AnchorPoint = Vector2.new(0.5, 0.5)
-    panel.BackgroundColor3 = Color3.fromRGB(22, 25, 36)
-    panel.Parent = gui
-    local limit = Instance.new("UISizeConstraint")
-    limit.MaxSize = Vector2.new(380, 262)
-    limit.Parent = panel
-    local function round(obj)
-        local c = Instance.new("UICorner")
-        c.CornerRadius = UDim.new(0, 8)
-        c.Parent = obj
-    end
-    round(panel)
-    local function item(class, name, text, x, y, w, h)
-        local obj = Instance.new(class)
-        obj.Name = name
-        obj.Position = UDim2.new(0, x, 0, y)
-        obj.Size = UDim2.new(1, w, 0, h)
-        obj.BackgroundTransparency = class == "TextLabel" and 1 or 0
-        obj.BackgroundColor3 = Color3.fromRGB(39, 44, 61)
-        obj.TextColor3 = Color3.fromRGB(240, 240, 250)
-        obj.Font = Enum.Font.Gotham
-        obj.TextSize = 14
-        obj.Text = text
-        obj.Parent = panel
-        if class ~= "TextLabel" then round(obj) end
-        return obj
-    end
-    local title = item("TextLabel", "Title", "KIMS WEBHOOK V1.4", 12, 7, -54, 27)
-    title.TextSize = 17
-    title.Font = Enum.Font.GothamBold
-    local close = item("TextButton", "Close", "X", 0, 7, 0, 27)
-    close.Size = UDim2.new(0, 28, 0, 27)
-    close.Position = UDim2.new(1, -35, 0, 7)
-    local hint = item("TextLabel", "Hint", "DISCORD WEBHOOK URL", 12, 38, -24, 19)
-    hint.TextXAlignment = Enum.TextXAlignment.Left
-    local url = item("TextBox", "WebhookURL", "", 12, 60, -24, 38)
-    url.PlaceholderText = "Paste Discord webhook URL here"
-    url.PlaceholderColor3 = Color3.fromRGB(155, 163, 180)
-    url.ClearTextOnFocus = false
-    url.TextXAlignment = Enum.TextXAlignment.Left
-    url.TextTruncate = Enum.TextTruncate.AtEnd
-    local rarities = {"COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "MYTHIC", "SECRET", "FORGOTTEN"}
-    local index = 1
-    local rarity = item("TextButton", "Rarity", "RARITY: COMMON  >", 12, 106, -24, 32)
-    local send = item("TextButton", "TestWebhook", "TEST WEBHOOK", 12, 146, -24, 38)
-    send.BackgroundColor3 = Color3.fromRGB(64, 81, 190)
-    send.Font = Enum.Font.GothamBold
-    local status = item("TextLabel", "Status", initial.status .. " | ALL RARITY ENABLED", 12, 188, -24, 38)
-    status.TextWrapped = true
-    status.TextColor3 = Color3.fromRGB(120, 230, 160)
-    local foot = item("TextLabel", "Footer", "SIMULATION ONLY | POWERED BY KIMS TECH", 12, 231, -24, 22)
-    foot.TextSize = 11
-    foot.TextColor3 = Color3.fromRGB(160, 168, 185)
-    local busy, closed = false, false
-    close.Activated:Connect(function()
-        closed = true
-        url.Text = ""
-        gui:Destroy()
+    local key=fish.name..'|'..fish.weight..'|'..fish.chance
+    state.lastSeen=now
+    if key==state.key then return false end
+    state.key=key
+    return true
+end
+if not game then return Core end
+local Players=game:GetService('Players')
+local Http=game:GetService('HttpService')
+local player=assert(Players.LocalPlayer,'LocalPlayer unavailable')
+local parent=assert(player:WaitForChild('PlayerGui',10),'PlayerGui unavailable')
+for _, name in ipairs({'KIMSWebhookTestV13','KIMSWebhookTestV14','KIMSCatchMonitorV15'}) do
+    local old=parent:FindFirstChild(name); if old then old:Destroy() end
+end
+local gui=Instance.new('ScreenGui'); gui.Name='KIMSCatchMonitorV15'; gui.ResetOnSpawn=false
+local panel=Instance.new('Frame'); panel.Size=UDim2.new(.86,0,0,246); panel.Position=UDim2.new(1,-8,0,54); panel.AnchorPoint=Vector2.new(1,0); panel.BackgroundColor3=Color3.fromRGB(22,25,36); panel.Parent=gui
+local limit=Instance.new('UISizeConstraint'); limit.MaxSize=Vector2.new(340,246); limit.Parent=panel
+local function round(o) local c=Instance.new('UICorner'); c.CornerRadius=UDim.new(0,8); c.Parent=o end
+round(panel)
+local function item(class,name,txt,y,h)
+    local o=Instance.new(class); o.Name=name; o.Text=txt; o.Position=UDim2.new(0,10,0,y); o.Size=UDim2.new(1,-20,0,h); o.BackgroundColor3=Color3.fromRGB(39,44,61); o.BackgroundTransparency=class=='TextLabel' and 1 or 0; o.TextColor3=Color3.fromRGB(240,240,250); o.TextSize=13; o.Font=Enum.Font.Gotham; o.Parent=panel; if class~='TextLabel' then round(o) end; return o
+end
+local title=item('TextLabel','Title','KIMS CATCH MONITOR V1.5',4,26); title.TextSize=15; title.Font=Enum.Font.GothamBold; title.Size=UDim2.new(1,-86,0,26)
+local close=item('TextButton','Close','X',5,24); close.Size=UDim2.new(0,25,0,24); close.Position=UDim2.new(1,-30,0,5)
+local fold=item('TextButton','Fold','-',5,24); fold.Size=UDim2.new(0,25,0,24); fold.Position=UDim2.new(1,-60,0,5)
+local url=item('TextBox','URL','',34,33); url.PlaceholderText='Discord webhook TEST URL'; url.ClearTextOnFocus=false; url.TextTruncate=Enum.TextTruncate.AtEnd; url.TextXAlignment=Enum.TextXAlignment.Left
+local test=item('TextButton','Test','TEST WEBHOOK',72,30)
+local start=item('TextButton','Start','START MONITOR',107,33); start.BackgroundColor3=Color3.fromRGB(33,110,76)
+local status=item('TextLabel','Status','READY | ALL RARITY | TEST CHANNEL ONLY',144,29); status.TextWrapped=true
+local preview=item('TextLabel','Preview','Waiting for visible catch popup...',175,41); preview.TextWrapped=true
+local count=item('TextLabel','Count','Detected: 0 | Sent: 0 | Failed: 0',219,20)
+local running,closed,busy,collapsed=false,false,false,false
+local detected,sent,failed=0,0,0
+local state,queue={},{}
+local activeUrl
+local function refresh() count.Text=string.format('Detected: %d | Sent: %d | Failed: %d',detected,sent,failed) end
+local function post(destination,fish,isTest)
+    local function field(n,v) return {name=n,value=tostring(v),inline=true} end
+    local body={username='KIMS CATCH MONITOR',content=isTest and '[SIMULATION] Connection test only.' or '[OBSERVED POPUP] Experimental screen-text detection.',allowed_mentions={parse={}},embeds={{title=isTest and '[TEST] Fish catch' or '[OBSERVED] '..fish.name,color=3447003,fields={field('Fish Name',fish.name),field('Weight',fish.weight),field('Chance',fish.chance),field('Player',isTest and 'KIMS_TEST' or player.Name),field('Rarity / Mutation','Not verified')},footer={text='KIMS TECH | V1.5 EXPERIMENTAL'},timestamp=os.date('!%Y-%m-%dT%H:%M:%SZ')}}}
+    local ok,code=pcall(function()
+        local opt={Url=destination,Method='POST',Headers={['Content-Type']='application/json'},Body=Http:JSONEncode(body)}
+        local send=request or http_request
+        local r=type(send)=='function' and send(opt) or Http:RequestAsync(opt)
+        return tonumber(r.StatusCode or r.status_code or r.Status)
     end)
-    rarity.Activated:Connect(function()
-        if busy then return end
-        index = index % #rarities + 1
-        rarity.Text = "RARITY: " .. rarities[index] .. "  >"
-    end)
-    send.Activated:Connect(function()
-        if busy or closed then return end
-        busy = true
-        send.Text = "SENDING..."
-        status.Text = "Testing connection..."
-        status.TextColor3 = Color3.fromRGB(230, 200, 110)
-        local ok, result = pcall(run, {Mode = "LIVE_TEST", Rarity = rarities[index], WebhookURL = url.Text})
-        if closed then return end
-        busy = false
-        send.Text = "TEST WEBHOOK"
-        if not ok then
-            status.Text = "TEST_ERROR | check console"
-            status.TextColor3 = Color3.fromRGB(255, 130, 130)
-            warn("[KIMS V1.4] Unexpected test error (details hidden to protect webhook URL)")
-        elseif result.ok and result.sent then
-            status.Text = "SUCCESS | HTTP " .. tostring(result.httpStatus)
-            status.TextColor3 = Color3.fromRGB(120, 230, 160)
-        else
-            status.Text = result.status
-            status.TextColor3 = Color3.fromRGB(255, 130, 130)
+    if not ok or not code then return false,'HTTP_REQUEST_ERROR' end
+    return code>=200 and code<300,'HTTP '..tostring(code)
+end
+local function visible(o)
+    if o.TextTransparency>=.95 or o.AbsoluteSize.X<=0 or o.AbsoluteSize.Y<=0 then return false end
+    local p=o
+    while p and p~=parent do
+        if p:IsA('GuiObject') and not p.Visible then return false end
+        if p:IsA('ScreenGui') and not p.Enabled then return false end
+        p=p.Parent
+    end
+    return p==parent
+end
+local function scan()
+    local camera=workspace.CurrentCamera
+    if not camera then return nil end
+    local size=camera.ViewportSize; if size.X<=0 or size.Y<=0 then return nil end
+    local labels={}
+    for _,o in ipairs(parent:GetDescendants()) do
+        if o:IsA('TextLabel') and not o:IsDescendantOf(gui) and visible(o) then
+            local text=o.ContentText or o.Text
+            if Core.fish(text) or Core.chance(text) then
+                local p,s=o.AbsolutePosition,o.AbsoluteSize
+                labels[#labels+1]={text=text,x=p.X+s.X/2,y=p.Y+s.Y/2}
+            end
         end
-    end)
-    gui.Parent = parent
+    end
+    return Core.match(labels,size.X,size.Y)
+end
+local function stop()
+    running=false; activeUrl=nil; queue={}; state={}; start.Text='START MONITOR'; status.Text='STOPPED | No new sends'
+end
+close.Activated:Connect(function() stop(); closed=true; url.Text=''; gui:Destroy() end)
+fold.Activated:Connect(function()
+    collapsed=not collapsed
+    panel.Size=UDim2.new(.86,0,0,collapsed and 34 or 246)
+    fold.Text=collapsed and '+' or '-'
+    for _,o in ipairs({url,test,start,status,preview,count}) do o.Visible=not collapsed end
 end)
-if guiOK then
-    print("[KIMS V1.4] GUI_OK")
-else
-    warn("[KIMS V1.4] GUI_ERROR:", guiError)
-end
-return initial
+test.Activated:Connect(function()
+    if busy or running or closed then return end
+    local dest=Core.url(url.Text); if not dest then status.Text='INVALID DISCORD WEBHOOK URL'; return end
+    busy=true; status.Text='Testing connection...'
+    local ok,msg=post(dest,{name='TEST FISH',weight='3.2 kg',chance='1 in 100'},true)
+    busy=false; if not closed then status.Text=(ok and 'SUCCESS | ' or 'FAILED | ')..msg end
+end)
+start.Activated:Connect(function()
+    if running then stop(); return end
+    if busy or closed then return end
+    local dest=Core.url(url.Text); if not dest then status.Text='INVALID DISCORD WEBHOOK URL'; return end
+    activeUrl=dest; state={}; queue={}; running=true; start.Text='STOP MONITOR'; status.Text='MONITORING | ALL RARITY | EXPERIMENTAL'
+end)
+gui.Parent=parent
+print('[KIMS V1.5] GUI_OK | waiting for START')
+task.spawn(function()
+    while gui.Parent and not closed do
+        if running then
+            local ok,fish=pcall(scan)
+            if not ok then status.Text='SCAN ERROR | Monitor stopped'; stop(); status.Text='SCAN ERROR | Monitor stopped'
+            elseif Core.observe(state,fish,os.clock()) then
+                detected=detected+1; preview.Text=fish.name..' ('..fish.weight..') | '..fish.chance
+                if #queue<20 then queue[#queue+1]=fish else failed=failed+1; status.Text='QUEUE FULL | Catch not sent' end
+                refresh()
+            end
+        end
+        task.wait(.25)
+    end
+end)
+task.spawn(function()
+    while gui.Parent and not closed do
+        if running and not busy and #queue>0 then
+            local fish=table.remove(queue,1); local dest=activeUrl
+            if dest then
+                busy=true; local ok,msg=post(dest,fish,false); busy=false
+                if not closed and gui.Parent then
+                    if ok then sent=sent+1 else failed=failed+1 end
+                    refresh(); if running then status.Text=(ok and 'SENT | ' or 'FAILED | ')..msg end
+                end
+            end
+            task.wait(1.2)
+        else task.wait(.25) end
+    end
+end)
+return Core
