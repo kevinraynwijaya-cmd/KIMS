@@ -1,6 +1,6 @@
--- KIMS TECH | WEBHOOK SIMULATION V1.1
+-- KIMS TECH | WEBHOOK SIMULATION V1.2
 -- Synthetic data only. No game event hooks, no account data collection.
--- Load this chunk once; it returns a function accepting a configuration table.
+-- Auto-starts a synthetic dry run and displays a local status notification.
 local function run(config)
     config = config or {}
     local mode = config.Mode or "DRY_RUN"
@@ -44,7 +44,7 @@ local function run(config)
                 field("Chance", "1 / 1,000,000"),
                 field("Location", "TEST LOCATION")
             },
-            footer = {text = "KIMS TECH | SIMULATION V1.1"},
+            footer = {text = "KIMS TECH | SIMULATION V1.2"},
             timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
         }}
     }
@@ -87,4 +87,15 @@ local function run(config)
     end
     return result(false, "WEBHOOK_REJECTED_HTTP_" .. code, { sent = false, httpStatus = code })
 end
-return run
+local output = run({ Mode = "DRY_RUN", Rarity = "COMMON" })
+local notified = pcall(function()
+    game:GetService("StarterGui"):SetCore("SendNotification", {
+        Title = "KIMS WEBHOOK V1.2",
+        Text = output.status .. " | Simulation only",
+        Duration = 8
+    })
+end)
+if not notified then
+    print("[KIMS WEBHOOK TEST] On-screen notification unavailable; see console.")
+end
+return output
